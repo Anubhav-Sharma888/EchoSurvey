@@ -1,50 +1,98 @@
 /**
- * Temporary Track B stub for survey submission & local download.
- * Track B will replace this file on merge with Google Apps Script / Drive upload integration.
+ * Survey Submitter & Local Backup Service (Track B)
  *
- * Signature contract:
- * export async function submitSurveyBundle(payload, endpointUrl)
- * -> returns { status: 'ok', pdfUrl, folderUrl }
- * export function downloadBlobLocally(blob, filename)
+ * Posts the complete survey bundle (surveyPayload + PDF + optional audio) to
+ * the configured endpoint using Content-Type: text/plain;charset=utf-8 to avoid
+ * CORS preflight requests on Google Apps Script web apps.
+ *
+ * Includes 2 automatic retries with exponential backoff and request timeout.
+ * Resolves cleanly in local-only mode when endpointUrl is empty/blank.
  */
 
-export async function submitSurveyBundle(payload, endpointUrl) {
-  if (endpointUrl && typeof endpointUrl === 'string' && endpointUrl.trim().length > 0) {
-    const response = await fetch(endpointUrl.trim(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+const DEFAULT_MAX_RETRIES = 2;
+const DEFAULT_BASE_DELAY_MS = 500;
+const DEFAULT_TIMEOUT_MS = 30000;
 
-    if (!response.ok) {
-      throw new Error(`Submission failed with HTTP ${response.status}`);
-    }
-
-    const data = await response.json().catch(() => ({}));
-    return {
-      status: data.status || 'ok',
-      pdfUrl: data.pdfUrl || '',
-      folderUrl: data.folderUrl || '',
-    };
-  }
-
-  // Local stub mode when no remote endpoint is configured yet
-  await new Promise((resolve) => setTimeout(resolve, 450));
-  return {
-    status: 'ok',
-    pdfUrl: '',
-    folderUrl: '',
-  };
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function downloadBlobLocally(blob, filename) {
-  if (!blob || typeof document === 'undefined') return;
-  const url = URL.createObjectURL(blob);
+export async function submitSurveyBundle(payloadWithFiles, endpointUrl, options = {}) {
+  const trimmedUrl = typeof endpointUrl === 'string' ? endpointUrl.trim() : '';
+
+  // Local-only / offline fallback when no endpoint is configured
+  if (!trimmedUrl) {
+    return { status: 'ok', pdfUrl: '', folderUrl: '' };
+  }
+
+  const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+  const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  const body = JSON.stringify({
+    action: 'submit',
+    ...payloadWithFiles,
+  });
+
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(trimmedUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body,
+        signal: controller.signal,
+      });
+
+      if (!response || !response.ok) {
+        throw new Error(`HTTP ${response?.status ?? 'unknown'} error submitting survey.`);
+      }
+
+      const data = await response.json();
+      if (data && data.status === 'error') {
+        throw new Error(data.message || 'Server returned an error status.');
+      }
+
+      return {
+        status: 'ok',
+        pdfUrl: data?.pdfUrl || '',
+        folderUrl: data?.folderUrl || '',
+      };
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxRetries) {
+        const delay = baseDelayMs * Math.pow(2, attempt);
+        await sleep(delay);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  throw new Error(
+    `Failed to submit survey after ${maxRetries + 1} attempts: ${lastError?.message || 'Unknown error'}`
+  );
+}
+
+export function downloadBlobLocally(blob, filename = 'survey-response.pdf') {
+  if (!blob) return;
+  if (typeof URL === 'undefined' || typeof document === 'undefined') return;
+
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = url;
-  link.download = filename || 'survey-backup';
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = 'none';
+
   document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    link.click();
+  } finally {
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+  }
 }
