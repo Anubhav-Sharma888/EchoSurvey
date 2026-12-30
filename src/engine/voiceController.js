@@ -34,7 +34,10 @@ function isMobileDevice() {
 
 function getDefaultLang() {
   if (typeof navigator !== 'undefined' && navigator.language) {
-    return navigator.language;
+    const raw = navigator.language.toLowerCase();
+    if (raw.startsWith('en-in')) return 'en-IN';
+    if (raw.startsWith('en-gb')) return 'en-GB';
+    if (raw.startsWith('en')) return 'en-US';
   }
   return 'en-IN';
 }
@@ -123,8 +126,11 @@ export class VoiceController {
     this._currentItem = null;
     this._currentSection = null;
     this._lang = lang;
-    // Prevent concurrent MediaRecorder + SpeechRecognition mic starvation on mobile
-    this._concurrentAudioBlocked = isMobileDevice();
+    // Never run concurrent getUserMedia/MediaRecorder while SpeechRecognition is active:
+    // on Windows, macOS, Android, and iOS, holding a MediaRecorder mic stream starves
+    // SpeechRecognition and causes empty "no-speech" failures. Audio proof is captured
+    // cleanly via the dedicated 10-second verification clip on the Review screen.
+    this._concurrentAudioBlocked = true;
   }
 
   setAudioConsent(enabled) {
@@ -458,26 +464,20 @@ export class VoiceController {
     }
 
     this._setState(VOICE_STATES.LISTENING);
-    playAudioCue('listen');
 
-    // Only run concurrent MediaRecorder on desktop where dual mic capture doesn't starve STT
-    if (this.audioConsent && this.audioRecorder && !this._concurrentAudioBlocked) {
+    // Release any lingering MediaRecorder stream so SpeechRecognition has exclusive mic access
+    if (this.audioRecorder && this.audioRecorder.isRecording) {
       try {
-        if (this.audioRecorder.isPaused) {
-          this.audioRecorder.resume();
-        } else if (!this.audioRecorder.isRecording) {
-          this.audioRecorder.start();
-        }
+        this.audioRecorder.pause();
       } catch {
-        // Never block STT if MediaRecorder fails
+        // ignore
       }
     }
 
     const recognition = new RecognitionCtor();
     this._recognition = recognition;
     recognition.lang = this._lang;
-    // Continuous mode prevents abrupt cutoff when driving or pausing before speaking
-    recognition.continuous = true;
+    recognition.continuous = false;
     recognition.interimResults = true;
     // Check up to 5 recognition hypotheses to survive accents & background noise
     recognition.maxAlternatives = 5;
@@ -603,23 +603,32 @@ export class VoiceController {
         this._recognition = null;
         this.onNotice({
           type: 'error',
-          message: 'Microphone permission was denied. You can continue using tap buttons.',
+          message: 'Microphone permission was denied. Allow mic access in browser settings or use tap buttons.',
         });
         this.interruptToManual();
         return;
       }
 
-      // If desktop MediaRecorder caused mic contention, yield MediaRecorder so STT works cleanly
-      if (
-        (errCode === 'audio-capture' || errCode === 'no-speech') &&
-        this.audioRecorder?.isRecording
-      ) {
-        this._concurrentAudioBlocked = true;
-        try {
-          this.audioRecorder.pause();
-        } catch {
-          // ignore
-        }
+      if (errCode === 'audio-capture') {
+        this.onNotice({
+          type: 'error',
+          message: 'Microphone is busy or unavailable (close other voice/mic apps and press Resume Voice).',
+        });
+        this.pause();
+        settled = true;
+        this._clearTimers();
+        return;
+      }
+
+      if (errCode === 'network') {
+        this.onNotice({
+          type: 'error',
+          message: 'Browser speech service network error. Check internet or use tap mode.',
+        });
+        this.pause();
+        settled = true;
+        this._clearTimers();
+        return;
       }
 
       stopAndProcess();
