@@ -115,7 +115,13 @@ export class AudioProofRecorder {
     }
 
     try {
-      this.stream = await globalThis.navigator.mediaDevices.getUserMedia({ audio: true });
+      this.stream = await globalThis.navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
     } catch (err) {
       this.lastError = err?.message || 'Microphone permission denied.';
       this._cleanupTracks();

@@ -94,6 +94,9 @@ export default function App() {
   const [currentIndex, setCurrentIndex] = useState(0);
 
   const [voiceState, setVoiceState] = useState(VOICE_STATES.MANUAL_IDLE);
+  const [voiceLang, setVoiceLang] = useState(() =>
+    typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-IN'
+  );
   const [transcript, setTranscript] = useState({ interim: '', final: '' });
   const [voiceNotice, setVoiceNotice] = useState(null);
 
@@ -225,6 +228,8 @@ export default function App() {
       questionsConfig,
       audioRecorder: audioRecorderRef.current,
       audioConsent,
+      aiFallbackUrl: import.meta.env.VITE_SUBMIT_ENDPOINT || null,
+      lang: voiceLang,
       onStateChange: (nextState) => {
         setVoiceState(nextState);
       },
@@ -300,6 +305,10 @@ export default function App() {
   useEffect(() => {
     voiceControllerRef.current?.setAudioConsent(audioConsent);
   }, [audioConsent]);
+
+  useEffect(() => {
+    voiceControllerRef.current?.setLanguage(voiceLang);
+  }, [voiceLang]);
 
   useEffect(() => {
     if (voiceControllerRef.current) {
@@ -598,8 +607,14 @@ export default function App() {
 
             <FloatingVoiceBar
               voiceState={voiceState}
+              voiceLang={voiceLang}
               speechSupported={speechSupported}
               canGoBack={currentIndex > 0}
+              onCycleLang={() => {
+                const langs = ['en-IN', 'en-US', 'en-GB'];
+                const next = langs[(langs.indexOf(voiceLang) + 1) % langs.length];
+                setVoiceLang(next);
+              }}
               onResumeVoice={handleResumeVoice}
               onPauseVoice={handlePauseVoice}
               onRepeat={handleRepeatVoice}

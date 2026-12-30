@@ -10,7 +10,9 @@ export const VOICE_STATES = {
 };
 
 const MAX_CLARIFY_RETRIES = 2;
-const POST_TTS_DELAY_MS = 250;
+const POST_TTS_DELAY_MS = 350;
+const LISTEN_TIMEOUT_MS = 8000;
+const FAST_COMMIT_DEBOUNCE_MS = 450;
 
 export function getSpeechRecognitionCtor() {
   if (typeof window === 'undefined') return null;
@@ -25,11 +27,70 @@ export function isSpeechSynthesisSupported() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
+function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
+function getDefaultLang() {
+  if (typeof navigator !== 'undefined' && navigator.language) {
+    return navigator.language;
+  }
+  return 'en-IN';
+}
+
+/**
+ * Play a subtle, eyes-free Web Audio cue (no external audio files needed).
+ * - 'listen': soft rising two-tone chime when mic opens
+ * - 'confirm': crisp soft tick when answer is accepted
+ */
+function playAudioCue(type = 'listen') {
+  if (typeof window === 'undefined') return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+
+  try {
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'listen') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(740, now + 0.11);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.start(now);
+      osc.stop(now + 0.15);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.07, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    }
+
+    setTimeout(() => {
+      ctx.close?.().catch?.(() => {});
+    }, 300);
+  } catch {
+    // Ignore autoplay / AudioContext restrictions
+  }
+}
+
 export class VoiceController {
   constructor({
     questionsConfig,
     audioRecorder = null,
     audioConsent = false,
+    aiFallbackUrl = null,
+    lang = getDefaultLang(),
     onStateChange = () => {},
     onTranscript = () => {},
     onAnswer = () => {},
@@ -40,6 +101,7 @@ export class VoiceController {
     this.questionsConfig = questionsConfig;
     this.audioRecorder = audioRecorder;
     this.audioConsent = audioConsent;
+    this.aiFallbackUrl = aiFallbackUrl;
 
     this.onStateChange = onStateChange;
     this.onTranscript = onTranscript;
@@ -52,13 +114,17 @@ export class VoiceController {
     this._runId = 0;
     this._recognition = null;
     this._delayTimer = null;
+    this._listenTimeoutTimer = null;
+    this._commitDebounceTimer = null;
     this._wakeLock = null;
     this._introSpoken = false;
     this._announcedSections = new Set();
     this._clarifyRetries = 0;
     this._currentItem = null;
     this._currentSection = null;
-    this._lang = 'en-US';
+    this._lang = lang;
+    // Prevent concurrent MediaRecorder + SpeechRecognition mic starvation on mobile
+    this._concurrentAudioBlocked = isMobileDevice();
   }
 
   setAudioConsent(enabled) {
@@ -67,6 +133,14 @@ export class VoiceController {
 
   setAudioRecorder(recorder) {
     this.audioRecorder = recorder;
+  }
+
+  setLanguage(lang) {
+    if (lang) this._lang = lang;
+  }
+
+  getLanguage() {
+    return this._lang;
   }
 
   getState() {
@@ -103,7 +177,7 @@ export class VoiceController {
         this._wakeLock = null;
       });
     } catch {
-      // Wake lock is optional; ignore browser restrictions
+      // Wake lock is optional
     }
   }
 
@@ -122,6 +196,14 @@ export class VoiceController {
     if (this._delayTimer) {
       clearTimeout(this._delayTimer);
       this._delayTimer = null;
+    }
+    if (this._listenTimeoutTimer) {
+      clearTimeout(this._listenTimeoutTimer);
+      this._listenTimeoutTimer = null;
+    }
+    if (this._commitDebounceTimer) {
+      clearTimeout(this._commitDebounceTimer);
+      this._commitDebounceTimer = null;
     }
   }
 
@@ -281,7 +363,7 @@ export class VoiceController {
 
         const utterance = new SpeechSynthesisUtterance(texts[idx]);
         utterance.lang = this._lang;
-        utterance.rate = 1.0;
+        utterance.rate = 1.02;
         utterance.pitch = 1.0;
 
         utterance.onend = () => {
@@ -321,6 +403,51 @@ export class VoiceController {
     });
   }
 
+  async _validateCandidates(candidates) {
+    const scale =
+      this.questionsConfig?.scales?.[this._currentItem.type] ||
+      this.questionsConfig?.scales?.likert_5 ||
+      [];
+
+    const unique = Array.from(
+      new Set(candidates.map((c) => String(c || '').trim()).filter(Boolean))
+    );
+
+    if (unique.length === 0) {
+      return {
+        result: {
+          status: 'ambiguous',
+          clarificationPrompt: 'I did not hear a rating. Please say 1 to 5, or say repeat or skip.',
+        },
+        matchedTranscript: '',
+      };
+    }
+
+    // First pass: check all STT alternatives locally (zero latency, handles noisy homophones)
+    let firstResult = null;
+    for (const candidate of unique) {
+      const res = await validateResponse(candidate, this._currentItem, {
+        scale,
+        aiFallbackUrl: null,
+      });
+      if (!firstResult) firstResult = { result: res, matchedTranscript: candidate };
+      if (res?.status === 'valid' || res?.status === 'command') {
+        return { result: res, matchedTranscript: candidate };
+      }
+    }
+
+    // Second pass: if all alternatives were ambiguous and AI fallback is configured, try once on best candidate
+    if (this.aiFallbackUrl) {
+      const aiRes = await validateResponse(unique[0], this._currentItem, {
+        scale,
+        aiFallbackUrl: this.aiFallbackUrl,
+      });
+      return { result: aiRes, matchedTranscript: unique[0] };
+    }
+
+    return firstResult;
+  }
+
   async _beginListening(runId) {
     if (runId !== this._runId) return;
 
@@ -331,8 +458,10 @@ export class VoiceController {
     }
 
     this._setState(VOICE_STATES.LISTENING);
+    playAudioCue('listen');
 
-    if (this.audioConsent && this.audioRecorder) {
+    // Only run concurrent MediaRecorder on desktop where dual mic capture doesn't starve STT
+    if (this.audioConsent && this.audioRecorder && !this._concurrentAudioBlocked) {
       try {
         if (this.audioRecorder.isPaused) {
           this.audioRecorder.resume();
@@ -340,43 +469,119 @@ export class VoiceController {
           this.audioRecorder.start();
         }
       } catch {
-        // ignore audio recorder errors so survey continues
+        // Never block STT if MediaRecorder fails
       }
     }
 
     const recognition = new RecognitionCtor();
     this._recognition = recognition;
     recognition.lang = this._lang;
-    recognition.continuous = false;
+    // Continuous mode prevents abrupt cutoff when driving or pausing before speaking
+    recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
+    // Check up to 5 recognition hypotheses to survive accents & background noise
+    recognition.maxAlternatives = 5;
 
     let finalTranscript = '';
+    let latestInterim = '';
+    let latestAlternatives = [];
     let settled = false;
 
-    const finishWithTranscript = async (transcriptText) => {
+    const stopAndProcess = async () => {
       if (settled || runId !== this._runId) return;
       settled = true;
-      this._recognition = null;
-      await this._handleTranscript(transcriptText, runId);
-    };
+      this._clearTimers();
 
-    recognition.onresult = (event) => {
-      if (runId !== this._runId) return;
-      let interim = '';
-      let finalChunk = '';
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const res = event.results[i];
-        if (res.isFinal) {
-          finalChunk += res[0].transcript;
-        } else {
-          interim += res[0].transcript;
+      if (this._recognition === recognition) {
+        this._recognition = null;
+        recognition.onresult = null;
+        recognition.onerror = null;
+        recognition.onend = null;
+        try {
+          recognition.stop();
+        } catch {
+          // ignore
         }
       }
-      if (finalChunk) {
+
+      // Combine final + interim + all STT alternatives so short single-word answers are NEVER lost
+      const candidates = [
+        finalTranscript,
+        latestInterim,
+        ...latestAlternatives,
+      ].filter(Boolean);
+
+      await this._handleTranscriptCandidates(candidates, runId);
+    };
+
+    const resetListenTimeout = () => {
+      if (this._listenTimeoutTimer) clearTimeout(this._listenTimeoutTimer);
+      this._listenTimeoutTimer = setTimeout(() => {
+        stopAndProcess();
+      }, LISTEN_TIMEOUT_MS);
+    };
+
+    resetListenTimeout();
+
+    recognition.onresult = (event) => {
+      if (runId !== this._runId || settled) return;
+      resetListenTimeout();
+
+      let interim = '';
+      let finalChunk = '';
+      const altBucket = [];
+
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        for (let a = 0; a < res.length; a += 1) {
+          if (res[a]?.transcript) {
+            altBucket.push(res[a].transcript.trim());
+          }
+        }
+        if (res.isFinal) {
+          finalChunk += ` ${res[0].transcript}`;
+        } else {
+          interim += ` ${res[0].transcript}`;
+        }
+      }
+
+      if (finalChunk.trim()) {
         finalTranscript = `${finalTranscript} ${finalChunk}`.trim();
       }
-      this.onTranscript({ interim: interim.trim(), final: finalTranscript });
+      if (interim.trim()) {
+        latestInterim = interim.trim();
+      }
+      if (altBucket.length > 0) {
+        latestAlternatives = altBucket;
+      }
+
+      this.onTranscript({
+        interim: latestInterim,
+        final: finalTranscript,
+      });
+
+      // Fast-commit debounce: for likert_5 & yes_no, once the speaker pauses 450ms after
+      // a recognizable rating or command, commit immediately instead of waiting 8 seconds!
+      if (this._currentItem?.type !== 'short_text') {
+        if (this._commitDebounceTimer) clearTimeout(this._commitDebounceTimer);
+        this._commitDebounceTimer = setTimeout(async () => {
+          if (settled || runId !== this._runId) return;
+          const quickCandidates = [finalTranscript, latestInterim, ...latestAlternatives].filter(
+            Boolean
+          );
+          const { result } = await this._validateCandidates(quickCandidates);
+          if (runId !== this._runId || settled) return;
+          if (result?.status === 'valid' || result?.status === 'command') {
+            stopAndProcess();
+          }
+        }, FAST_COMMIT_DEBOUNCE_MS);
+      } else if (finalTranscript.trim().length > 2) {
+        // For short_text, wait slightly longer (1.5s after final chunk) so user can finish sentence
+        if (this._commitDebounceTimer) clearTimeout(this._commitDebounceTimer);
+        this._commitDebounceTimer = setTimeout(() => {
+          stopAndProcess();
+        }, 1500);
+      }
     };
 
     recognition.onerror = (event) => {
@@ -385,11 +590,13 @@ export class VoiceController {
 
       if (errCode === 'aborted') {
         settled = true;
+        this._clearTimers();
         return;
       }
 
       if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
         settled = true;
+        this._clearTimers();
         this._recognition = null;
         this.onNotice({
           type: 'error',
@@ -399,19 +606,32 @@ export class VoiceController {
         return;
       }
 
-      // no-speech, network, audio-capture -> trigger clarification flow
-      finishWithTranscript(finalTranscript);
+      // If desktop MediaRecorder caused mic contention, yield MediaRecorder so STT works cleanly
+      if (
+        (errCode === 'audio-capture' || errCode === 'no-speech') &&
+        this.audioRecorder?.isRecording
+      ) {
+        this._concurrentAudioBlocked = true;
+        try {
+          this.audioRecorder.pause();
+        } catch {
+          // ignore
+        }
+      }
+
+      stopAndProcess();
     };
 
     recognition.onend = () => {
       if (runId !== this._runId || settled) return;
-      finishWithTranscript(finalTranscript);
+      stopAndProcess();
     };
 
     try {
       recognition.start();
     } catch {
       if (runId === this._runId) {
+        this._clearTimers();
         this.onNotice({
           type: 'warning',
           message: 'Could not start voice listener. Tap an answer or press Resume Voice.',
@@ -421,19 +641,17 @@ export class VoiceController {
     }
   }
 
-  async _handleTranscript(transcript, runId) {
+  async _handleTranscriptCandidates(candidates, runId) {
     if (runId !== this._runId || !this._currentItem) return;
 
     this._setState(VOICE_STATES.VALIDATING);
 
-    const scale =
-      this.questionsConfig?.scales?.[this._currentItem.type] ||
-      this.questionsConfig?.scales?.likert_5 ||
-      [];
-
     let result;
+    let matchedTranscript = candidates[0] || '';
     try {
-      result = await validateResponse(transcript, this._currentItem, { scale });
+      const validated = await this._validateCandidates(candidates);
+      result = validated.result;
+      matchedTranscript = validated.matchedTranscript;
     } catch {
       result = {
         status: 'ambiguous',
@@ -445,6 +663,7 @@ export class VoiceController {
 
     if (result?.status === 'command') {
       const cmd = result.command;
+      playAudioCue('confirm');
       if (cmd === 'pause') {
         this.pause();
         this.onCommand('pause');
@@ -455,19 +674,19 @@ export class VoiceController {
         this.repeatCurrent();
         return;
       }
-      // 'back' or 'skip' — let React App navigate and start the next item
       this.onCommand(cmd);
       return;
     }
 
     if (result?.status === 'valid') {
       this._clarifyRetries = 0;
+      playAudioCue('confirm');
       this.onAnswer({
         item: this._currentItem,
         value: result.value,
         label: result.label,
         note: result.note || '',
-        transcript,
+        transcript: matchedTranscript,
       });
       return;
     }
@@ -478,7 +697,7 @@ export class VoiceController {
       this._setState(VOICE_STATES.CLARIFYING);
       const prompt =
         result?.clarificationPrompt ||
-        'I did not catch a clear answer. Please say a rating from 1 to 5, or say skip.';
+        'I did not catch a clear rating. Please say a number from 1 to 5, or say skip.';
       this.onNotice({ type: 'info', message: prompt });
 
       const spokeOk = await this._speakSequence([prompt], runId);
@@ -486,7 +705,7 @@ export class VoiceController {
       await this._waitAndListen(runId);
     } else {
       const fallbackPrompt =
-        'Voice input was unclear. You can tap your answer on screen or press Resume Voice.';
+        'Voice input was unclear. Tap an answer or press Resume Voice when ready.';
       this.onNotice({ type: 'warning', message: fallbackPrompt });
       await this._speakSequence([fallbackPrompt], runId);
       if (runId !== this._runId) return;
@@ -506,7 +725,7 @@ export function startFieldDictation({ onResult, onInterim, onError, onEnd } = {}
   }
 
   const recognition = new RecognitionCtor();
-  recognition.lang = 'en-US';
+  recognition.lang = getDefaultLang();
   recognition.continuous = false;
   recognition.interimResults = true;
 

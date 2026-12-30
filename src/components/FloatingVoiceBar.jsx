@@ -4,8 +4,10 @@ import { VOICE_STATES } from '../engine/voiceController.js';
 
 export default function FloatingVoiceBar({
   voiceState,
+  voiceLang = 'en-IN',
   speechSupported,
   canGoBack,
+  onCycleLang,
   onResumeVoice,
   onPauseVoice,
   onRepeat,
@@ -74,6 +76,21 @@ export default function FloatingVoiceBar({
           >
             <Mic className="h-4 w-4" />
             <span>{voiceState === VOICE_STATES.PAUSED ? 'Resume Voice' : 'Hands-Free Voice'}</span>
+          </button>
+        )}
+        {/* Accent / Language quick-toggle for better speech accuracy */}
+        {speechSupported && onCycleLang && (
+          <button
+            type="button"
+            onClick={onCycleLang}
+            aria-label={`Switch speech recognition accent (currently ${voiceLang})`}
+            title="Switch voice accent (EN-IN / EN-US / EN-GB)"
+            className="flex min-h-[48px] min-w-[48px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-slate-700 transition hover:bg-slate-100 active:scale-95"
+          >
+            <span className="text-[11px] font-bold uppercase tracking-tight">
+              {voiceLang.split('-')[1] || 'EN'}
+            </span>
+            <span className="mt-0.5 text-[9px] font-semibold text-slate-500">Accent</span>
           </button>
         )}
       </div>
