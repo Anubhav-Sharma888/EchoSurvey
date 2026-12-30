@@ -112,27 +112,27 @@ export default function SurveyScreen({
   return (
     <div className="space-y-4 pb-28">
       {/* Section & Overall Progress Card */}
-      <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-        <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+      <div className="rounded-2xl bg-white p-4 shadow-[0_2px_10px_rgba(11,18,21,0.03)] ring-1 ring-[#E6E9E4]">
+        <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#526067]">
           <span>
             Section {section.number} of {questionsConfig.sections.length}:{' '}
-            <strong className="text-slate-900">{section.title}</strong>
+            <strong className="text-[#0B1215]">{section.title}</strong>
           </span>
-          <span className="tabular-nums font-semibold text-emerald-700">
+          <span className="tabular-nums font-bold text-emerald-700">
             {answeredRequiredCount}/{requiredItems.length} rated
           </span>
         </div>
 
         {/* Overall progress bar */}
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[#F3F5F4]">
           <div
-            className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+            className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-300"
             style={{ width: `${overallPercent}%` }}
           />
         </div>
 
         {/* Section pills */}
-        <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
           {questionsConfig.sections.map((sec) => {
             const firstIdx = flatItems.findIndex((f) => f.section.id === sec.id);
             const isCurrentSec = sec.id === section.id;
@@ -150,12 +150,12 @@ export default function SurveyScreen({
                   onInterruptToManual();
                   if (firstIdx >= 0) onJumpToIndex(firstIdx);
                 }}
-                className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                   isCurrentSec
-                    ? 'bg-slate-900 text-white'
+                    ? 'bg-[#0B1215] text-white'
                     : secDone
                       ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'bg-[#F3F5F4] text-[#526067] hover:bg-slate-200/80'
                 }`}
               >
                 S{sec.number}
@@ -165,55 +165,74 @@ export default function SurveyScreen({
         </div>
       </div>
 
-      {/* Live Voice Status & Transcript Pill */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
-        <div className="flex items-center gap-2">
-          <div
-            className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${badge.classes}`}
-          >
-            <BadgeIcon className={`h-3.5 w-3.5 ${badge.spin ? 'animate-spin' : ''}`} />
-            <span>{badge.label}</span>
+      {/* Dark Acoustic Voice Stage (Matches Figma Screen 02) */}
+      <div className="rounded-2xl bg-[#0F172A] px-4 py-3.5 text-white shadow-[0_6px_20px_rgba(15,23,42,0.16)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            {voiceState === VOICE_STATES.LISTENING && (
+              <div className="flex h-4 items-end gap-[3px]" aria-hidden="true">
+                <span className="eq-bar h-3.5 w-[3px] rounded-full bg-emerald-400" />
+                <span className="eq-bar h-4 w-[3px] rounded-full bg-emerald-300" />
+                <span className="eq-bar h-3 w-[3px] rounded-full bg-emerald-400" />
+                <span className="eq-bar h-4 w-[3px] rounded-full bg-emerald-300" />
+                <span className="eq-bar h-2.5 w-[3px] rounded-full bg-emerald-400" />
+              </div>
+            )}
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide ${
+                voiceState === VOICE_STATES.LISTENING
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30'
+                  : voiceState === VOICE_STATES.VALIDATING
+                    ? 'bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-400/30'
+                    : voiceState === VOICE_STATES.CLARIFYING
+                      ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/30'
+                      : 'bg-white/10 text-slate-200 ring-1 ring-white/15'
+              }`}
+            >
+              <BadgeIcon className={`h-3.5 w-3.5 ${badge.spin ? 'animate-spin' : ''}`} />
+              <span>{badge.label}</span>
+            </div>
           </div>
 
           {speechSupported && voiceState !== VOICE_STATES.LISTENING && onListenNow && (
             <button
               type="button"
               onClick={onListenNow}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-emerald-600 px-2.5 text-[11px] font-bold text-white transition hover:bg-emerald-700 active:scale-95"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-emerald-500 px-3 text-[11px] font-bold text-[#0B1215] transition hover:bg-emerald-400 active:scale-95"
             >
-              <Mic className="h-3 w-3" />
+              <Mic className="h-3.5 w-3.5" />
               Tap &amp; Speak
             </button>
           )}
         </div>
 
-        <div className="min-w-0 flex-1 text-right text-xs text-slate-600 truncate">
+        <p className="mt-2 truncate text-xs text-slate-300">
           {transcript?.interim || transcript?.final ? (
-            <span className="italic text-slate-800">
+            <span className="font-medium italic text-emerald-300">
               “{transcript.interim || transcript.final}”
             </span>
           ) : voiceNotice?.message ? (
             <span
               className={
                 voiceNotice.type === 'error'
-                  ? 'font-medium text-rose-600'
+                  ? 'font-semibold text-rose-300'
                   : voiceNotice.type === 'warning'
-                    ? 'font-medium text-amber-700'
-                    : 'text-slate-600'
+                    ? 'font-medium text-amber-300'
+                    : 'text-slate-200'
               }
             >
               {voiceNotice.message}
             </span>
           ) : (
             <span className="text-slate-400">
-              Say 1–5, repeat, back, skip, or tap below
+              Wait for the beep and speak 1–5, or tap any option below.
             </span>
           )}
-        </div>
+        </p>
       </div>
 
-      {/* Main Question Card */}
-      <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 sm:p-6">
+      {/* Elevated Question Card */}
+      <div className="rounded-3xl bg-white p-5 shadow-[0_4px_20px_rgba(11,18,21,0.05)] ring-1 ring-[#E6E9E4] sm:p-6">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold tracking-wide text-slate-700">
             {item.id}

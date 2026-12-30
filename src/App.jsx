@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Trash2, Leaf, Share2, Loader2 } from 'lucide-react';
+import { RotateCcw, Trash2, AudioLines, Share2, Loader2 } from 'lucide-react';
 import defaultQuestionsConfig from './data/questions.json';
 import {
   VoiceController,
@@ -559,9 +559,9 @@ export default function App() {
   const stepIdx = stepOrder.indexOf(screen);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Compact Header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur-md">
+    <div className="min-h-screen bg-[#F6F7F5] text-[#0B1215]">
+      {/* Top Compact Header (Calm Studio) */}
+      <header className="sticky top-0 z-20 border-b border-[#E6E9E4] bg-[#F6F7F5]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
           <button
             type="button"
@@ -571,19 +571,19 @@ export default function App() {
                 setScreen('home');
               }
             }}
-            className="flex items-center gap-2 text-left"
+            className="flex items-center gap-2.5 text-left"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
-              <Leaf className="h-4 w-4" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1F1B] text-emerald-400 shadow-xs">
+              <AudioLines className="h-4.5 w-4.5" />
             </div>
             <div>
-              <p className="text-sm font-bold leading-tight text-slate-900">
+              <p className="font-display text-sm font-bold leading-tight text-[#0B1215]">
                 {screen === 'home' ? 'EchoSurvey' : questionsConfig.shortTitle}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] font-medium text-[#526067]">
                 {remoteSurvey && authUser?.email
                   ? `Verified: ${authUser.email}`
-                  : 'Hybrid Voice & Tap Survey'}
+                  : 'Voice-Verified Studio'}
               </p>
             </div>
           </button>
