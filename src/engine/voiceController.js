@@ -14,31 +14,72 @@ const POST_TTS_DELAY_MS = 200;
 const LISTEN_WINDOW_MS = 12000;
 const FAST_COMMIT_DEBOUNCE_MS = 180;
 
+const DEFAULT_GEMINI_AUDIO_URL =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL
+    ? `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/transcribe-answer`
+    : 'https://blardlmbwrticuqtfuxp.supabase.co/functions/v1/transcribe-answer');
+
+const DEFAULT_SUPABASE_KEY =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY) ||
+  'sb_publishable_4xUWgXELyeQQfHVLJm8_xA_4rdHnCwT';
+
 export function getSpeechRecognitionCtor() {
   if (typeof window === 'undefined') return null;
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
+export function isMediaRecorderSupported() {
+  return (
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined'
+  );
+}
+
 export function isSpeechRecognitionSupported() {
-  return Boolean(getSpeechRecognitionCtor());
+  // Voice works in ANY browser with MediaRecorder (Gemini Audio) OR Web Speech API
+  return isMediaRecorderSupported() || Boolean(getSpeechRecognitionCtor());
 }
 
 export function isSpeechSynthesisSupported() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
-function isMobileDevice() {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-}
-
 function getDefaultLang() {
   return 'en-US';
 }
 
+function detectRecorderMimeType() {
+  if (typeof MediaRecorder === 'undefined') return 'audio/webm';
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) return mime;
+    } catch {
+      // ignore
+    }
+  }
+  return 'audio/webm';
+}
+
+async function blobToBase64(blob) {
+  if (!blob) return '';
+  if (typeof blob.arrayBuffer === 'function') {
+    const buffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return typeof btoa === 'function' ? btoa(binary) : '';
+  }
+  return '';
+}
+
 /**
- * Play a clear, unmistakable voicemail-style beep and resolve right when it ends,
- * so the user knows the exact moment the 12-second microphone window opens.
+ * Crisp 220ms voicemail-style beep (880 Hz) that resolves right when it ends,
+ * signaling the exact instant the microphone opens.
  */
 function playVoicemailBeep() {
   return new Promise((resolve) => {
@@ -84,6 +125,7 @@ export class VoiceController {
     audioRecorder = null,
     audioConsent = false,
     aiFallbackUrl = null,
+    geminiAudioUrl = DEFAULT_GEMINI_AUDIO_URL,
     lang = getDefaultLang(),
     onStateChange = () => {},
     onTranscript = () => {},
@@ -96,6 +138,7 @@ export class VoiceController {
     this.audioRecorder = audioRecorder;
     this.audioConsent = audioConsent;
     this.aiFallbackUrl = aiFallbackUrl;
+    this.geminiAudioUrl = geminiAudioUrl;
 
     this.onStateChange = onStateChange;
     this.onTranscript = onTranscript;
@@ -107,6 +150,7 @@ export class VoiceController {
     this.state = VOICE_STATES.MANUAL_IDLE;
     this._runId = 0;
     this._recognition = null;
+    this._activeVadStop = null;
     this._delayTimer = null;
     this._listenTimeoutTimer = null;
     this._commitDebounceTimer = null;
@@ -118,11 +162,8 @@ export class VoiceController {
     this._currentSection = null;
     this._currentUtterance = null;
     this._lang = lang;
-    // Never run concurrent getUserMedia/MediaRecorder while SpeechRecognition is active:
-    // on Windows, macOS, Android, and iOS, holding a MediaRecorder mic stream starves
-    // SpeechRecognition and causes empty "no-speech" failures. Audio proof is captured
-    // cleanly via the dedicated 10-second verification clip on the Review screen.
-    this._concurrentAudioBlocked = true;
+    // Prefer Gemini Audio (works in every browser & noisy environments); auto-falls back if unconfigured
+    this._geminiAvailable = Boolean(geminiAudioUrl) && isMediaRecorderSupported();
   }
 
   setAudioConsent(enabled) {
@@ -206,6 +247,15 @@ export class VoiceController {
   }
 
   _abortRecognition() {
+    if (this._activeVadStop) {
+      const stopFn = this._activeVadStop;
+      this._activeVadStop = null;
+      try {
+        stopFn();
+      } catch {
+        // ignore
+      }
+    }
     if (this._recognition) {
       const rec = this._recognition;
       this._recognition = null;
@@ -221,6 +271,7 @@ export class VoiceController {
   }
 
   _cancelSpeech() {
+    this._currentUtterance = null;
     if (isSpeechSynthesisSupported()) {
       try {
         window.speechSynthesis.cancel();
@@ -232,7 +283,7 @@ export class VoiceController {
 
   /**
    * Instant Tap Interrupt:
-   * Immediately stops TTS, aborts STT, pauses AudioProofRecorder,
+   * Immediately stops TTS, aborts STT/VAD mic, pauses AudioProofRecorder,
    * releases wake lock, and sets state to MANUAL_IDLE.
    */
   interruptToManual() {
@@ -285,7 +336,7 @@ export class VoiceController {
     if (!isSpeechRecognitionSupported()) {
       this.onNotice({
         type: 'warning',
-        message: 'Speech recognition is not supported in this browser. Please use tap mode.',
+        message: 'Voice input is not supported in this browser. Please use tap mode.',
       });
       this._setState(VOICE_STATES.MANUAL_IDLE);
       return;
@@ -332,16 +383,14 @@ export class VoiceController {
   }
 
   /**
-   * Direct Push-to-Talk: starts SpeechRecognition immediately inside the user's
-   * click gesture with ZERO TTS beforehand (eliminates Bluetooth/Windows TTS->STT
-   * audio-session switching issues).
+   * Direct Tap & Speak: plays beep and immediately opens the mic (no TTS before it).
    */
-  listenNow(item, section) {
+  async listenNow(item, section) {
     if (!item) return;
     if (!isSpeechRecognitionSupported()) {
       this.onNotice({
         type: 'warning',
-        message: 'Speech recognition is not supported in this browser. Please use tap mode.',
+        message: 'Voice input is not supported in this browser. Please use tap mode.',
       });
       return;
     }
@@ -356,7 +405,9 @@ export class VoiceController {
     this._clarifyRetries = 0;
 
     this.onTranscript({ interim: '', final: '' });
-    this._beginListening(runId, { allowQuickRetry: false });
+    await playVoicemailBeep();
+    if (runId !== this._runId) return;
+    await this._beginListening(runId, { deadline: Date.now() + LISTEN_WINDOW_MS });
   }
 
   _buildItemPrompt(item) {
@@ -388,7 +439,6 @@ export class VoiceController {
         }
 
         const utterance = new SpeechSynthesisUtterance(texts[idx]);
-        // Keep strong reference so Chrome does not garbage-collect utterance mid-speech
         this._currentUtterance = utterance;
         utterance.lang = this._lang;
         utterance.rate = 1.02;
@@ -428,7 +478,6 @@ export class VoiceController {
           resolve();
           return;
         }
-        // Voicemail-style beep: play crisp beep BEFORE opening the 12-second mic window
         await playVoicemailBeep();
         if (runId !== this._runId) {
           resolve();
@@ -437,6 +486,291 @@ export class VoiceController {
         this._beginListening(runId, { deadline: Date.now() + LISTEN_WINDOW_MS }).finally(resolve);
       }, POST_TTS_DELAY_MS);
     });
+  }
+
+  async _beginListening(runId, opts = {}) {
+    if (runId !== this._runId) return;
+
+    // Release any lingering session AudioProofRecorder so listening has exclusive mic access
+    if (this.audioRecorder && this.audioRecorder.isRecording) {
+      try {
+        this.audioRecorder.pause();
+      } catch {
+        // ignore
+      }
+    }
+
+    // Primary engine: Gemini Flash-Lite Audio via Supabase Edge Function + VAD silence detection
+    if (this._geminiAvailable && isMediaRecorderSupported()) {
+      const handled = await this._listenWithGeminiAudio(runId);
+      if (handled || runId !== this._runId) return;
+      // If Gemini returned unconfigured (503) or network error, fall through to Web Speech API
+    }
+
+    await this._listenWithWebSpeech(runId, opts);
+  }
+
+  /**
+   * Records a clean noise-suppressed audio clip using VAD (auto-stops 850ms after
+   * the user finishes speaking) and sends it to the Gemini Audio Edge Function.
+   * Returns true if handled, false if caller should fall back to Web Speech API.
+   */
+  async _listenWithGeminiAudio(runId) {
+    this._setState(VOICE_STATES.LISTENING);
+    this.onNotice({
+      type: 'info',
+      message: 'Beep! Speak your rating (1–5) now…',
+    });
+
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch (err) {
+      if (runId !== this._runId) return true;
+      const errName = err?.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        this.onNotice({
+          type: 'error',
+          message: 'Microphone permission was denied. Allow mic access or use tap buttons.',
+        });
+        this.interruptToManual();
+        return true;
+      }
+      return false;
+    }
+
+    if (runId !== this._runId) {
+      stream.getTracks().forEach((t) => t.stop());
+      return true;
+    }
+
+    const mimeType = detectRecorderMimeType();
+    const chunks = [];
+    let recorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType,
+        audioBitsPerSecond: 24000,
+      });
+    } catch {
+      recorder = new MediaRecorder(stream);
+    }
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    // Lightweight Voice Activity Detection (VAD) via Web Audio AnalyserNode
+    let audioCtx = null;
+    let analyser = null;
+    let vadInterval = null;
+    let speechStarted = false;
+    let speechEndedAt = null;
+    let stopped = false;
+
+    const maxWaitForSpeechMs = 10000;
+    const maxSpeechDurationMs = this._currentItem?.type === 'short_text' ? 12000 : 4500;
+    const silenceStopMs = this._currentItem?.type === 'short_text' ? 1500 : 850;
+    const startedAt = Date.now();
+    let speechStartedAt = null;
+    let noiseFloorSum = 0;
+    let noiseFloorSamples = 0;
+
+    const recordingPromise = new Promise((resolve) => {
+      const cleanupAndStop = (aborted = false) => {
+        if (stopped) return;
+        stopped = true;
+        if (vadInterval) {
+          clearInterval(vadInterval);
+          vadInterval = null;
+        }
+        if (audioCtx) {
+          audioCtx.close?.().catch?.(() => {});
+          audioCtx = null;
+        }
+        this._activeVadStop = null;
+
+        if (aborted) {
+          try {
+            if (recorder.state !== 'inactive') recorder.stop();
+          } catch {
+            // ignore
+          }
+          stream.getTracks().forEach((t) => t.stop());
+          resolve(null);
+          return;
+        }
+
+        recorder.onstop = () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(chunks, { type: recorder.mimeType || mimeType });
+          resolve({ blob, mimeType: recorder.mimeType || mimeType, speechStarted });
+        };
+
+        try {
+          if (recorder.state !== 'inactive') {
+            recorder.stop();
+          } else {
+            stream.getTracks().forEach((t) => t.stop());
+            resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType, speechStarted });
+          }
+        } catch {
+          stream.getTracks().forEach((t) => t.stop());
+          resolve(null);
+        }
+      };
+
+      this._activeVadStop = () => cleanupAndStop(true);
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          audioCtx = new AudioCtx();
+          const source = audioCtx.createMediaStreamSource(stream);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 512;
+          source.connect(analyser);
+          const dataArray = new Uint8Array(analyser.fftSize);
+
+          vadInterval = setInterval(() => {
+            if (stopped || runId !== this._runId) {
+              cleanupAndStop(true);
+              return;
+            }
+            analyser.getByteTimeDomainData(dataArray);
+            let sumSq = 0;
+            for (let i = 0; i < dataArray.length; i += 1) {
+              const norm = (dataArray[i] - 128) / 128;
+              sumSq += norm * norm;
+            }
+            const rms = Math.sqrt(sumSq / dataArray.length);
+            const now = Date.now();
+
+            // Calibrate ambient noise floor over the first 250ms
+            if (now - startedAt < 250) {
+              noiseFloorSum += rms;
+              noiseFloorSamples += 1;
+              return;
+            }
+
+            const ambient =
+              noiseFloorSamples > 0 ? noiseFloorSum / noiseFloorSamples : 0.008;
+            const threshold = Math.max(0.018, Math.min(ambient * 2.4, 0.09));
+
+            if (rms > threshold) {
+              if (!speechStarted) {
+                speechStarted = true;
+                speechStartedAt = now;
+                this.onNotice({ type: 'info', message: 'Hearing you…' });
+              }
+              speechEndedAt = null;
+            } else if (speechStarted) {
+              if (!speechEndedAt) {
+                speechEndedAt = now;
+              } else if (now - speechEndedAt >= silenceStopMs) {
+                cleanupAndStop(false);
+                return;
+              }
+            }
+
+            if (speechStarted && now - speechStartedAt >= maxSpeechDurationMs) {
+              cleanupAndStop(false);
+            } else if (!speechStarted && now - startedAt >= maxWaitForSpeechMs) {
+              cleanupAndStop(false);
+            }
+          }, 60);
+        } catch {
+          // If AudioContext fails, fall back to simple fixed 3.5s capture window
+          setTimeout(() => cleanupAndStop(false), 3500);
+        }
+      } else {
+        setTimeout(() => cleanupAndStop(false), 3500);
+      }
+
+      recorder.start(200);
+    });
+
+    const recorded = await recordingPromise;
+    if (!recorded || runId !== this._runId) return true;
+
+    if (!recorded.speechStarted && recorded.blob.size < 1500) {
+      await this._handleValidatedResult(
+        {
+          status: 'ambiguous',
+          clarificationPrompt: 'I did not hear anything. Please speak right after the beep.',
+        },
+        '',
+        runId
+      );
+      return true;
+    }
+
+    this._setState(VOICE_STATES.VALIDATING);
+    this.onNotice({ type: 'info', message: 'Understanding with Gemini…' });
+
+    try {
+      const audioBase64 = await blobToBase64(recorded.blob);
+      const scale =
+        this.questionsConfig?.scales?.[this._currentItem.type] ||
+        this.questionsConfig?.scales?.likert_5 ||
+        [];
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+
+      const res = await fetch(this.geminiAudioUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: DEFAULT_SUPABASE_KEY,
+        },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType: recorded.mimeType,
+          questionText: this._currentItem.text,
+          questionType: this._currentItem.type,
+          scale,
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeout);
+      if (runId !== this._runId) return true;
+
+      if (res.status === 503) {
+        // GEMINI_API_KEY not configured yet in Supabase Secrets -> gracefully fall back to browser STT
+        this._geminiAvailable = false;
+        this.onNotice({
+          type: 'info',
+          message: 'Using browser voice mode (add GEMINI_API_KEY in Supabase for Gemini Audio).',
+        });
+        return false;
+      }
+
+      if (!res.ok) {
+        return false;
+      }
+
+      const data = await res.json();
+      if (runId !== this._runId) return true;
+
+      const transcript = String(data.transcript || '').trim();
+      if (transcript) {
+        this.onTranscript({ interim: '', final: transcript });
+      }
+
+      await this._handleValidatedResult(data, transcript, runId);
+      return true;
+    } catch {
+      if (runId !== this._runId) return true;
+      return false;
+    }
   }
 
   async _validateCandidates(candidates) {
@@ -459,7 +793,6 @@ export class VoiceController {
       };
     }
 
-    // First pass: check all STT alternatives locally (zero latency, handles noisy homophones)
     let firstResult = null;
     for (const candidate of unique) {
       const res = await validateResponse(candidate, this._currentItem, {
@@ -472,7 +805,6 @@ export class VoiceController {
       }
     }
 
-    // Second pass: if all alternatives were ambiguous and AI fallback is configured, try once on best candidate
     if (this.aiFallbackUrl) {
       const aiRes = await validateResponse(unique[0], this._currentItem, {
         scale,
@@ -484,7 +816,7 @@ export class VoiceController {
     return firstResult;
   }
 
-  async _beginListening(runId, { deadline = Date.now() + LISTEN_WINDOW_MS } = {}) {
+  async _listenWithWebSpeech(runId, { deadline = Date.now() + LISTEN_WINDOW_MS } = {}) {
     if (runId !== this._runId) return;
 
     const RecognitionCtor = getSpeechRecognitionCtor();
@@ -499,15 +831,6 @@ export class VoiceController {
       type: 'info',
       message: `Beep! Speak your rating (1–5) now (${secsLeft}s window)…`,
     });
-
-    // Release any lingering MediaRecorder stream so SpeechRecognition has exclusive mic access
-    if (this.audioRecorder && this.audioRecorder.isRecording) {
-      try {
-        this.audioRecorder.pause();
-      } catch {
-        // ignore
-      }
-    }
 
     const recognition = new RecognitionCtor();
     this._recognition = recognition;
@@ -548,14 +871,12 @@ export class VoiceController {
         ...latestAlternatives,
       ].filter(Boolean);
 
-      // Keep the full 12-second window alive: if Chrome's internal silence detector
-      // ends recognition early with zero speech and >1.5s still remain, silently restart!
       const remainingMs = deadline - Date.now();
       if (candidates.length === 0 && remainingMs > 1500) {
         this._delayTimer = setTimeout(() => {
           this._delayTimer = null;
           if (runId === this._runId) {
-            this._beginListening(runId, { deadline });
+            this._listenWithWebSpeech(runId, { deadline });
           }
         }, 120);
         return;
@@ -565,11 +886,14 @@ export class VoiceController {
         this.onNotice({
           type: 'warning',
           message:
-            'No microphone audio detected during the 12s window. Check mic input or tap an answer.',
+            'No microphone audio detected. Check mic input or tap an answer.',
         });
       }
 
-      await this._handleTranscriptCandidates(candidates, runId);
+      this._setState(VOICE_STATES.VALIDATING);
+      const validated = await this._validateCandidates(candidates);
+      if (runId !== this._runId) return;
+      await this._handleValidatedResult(validated.result, validated.matchedTranscript, runId);
     };
 
     const remainingTotal = Math.max(1000, deadline - Date.now());
@@ -630,8 +954,6 @@ export class VoiceController {
         final: finalTranscript,
       });
 
-      // Fast-commit debounce: for likert_5 & yes_no, commit within 150ms of hearing a valid
-      // rating or command — check newest chunk & interim FIRST so prior noise never blocks it.
       if (this._currentItem?.type !== 'short_text') {
         if (this._commitDebounceTimer) clearTimeout(this._commitDebounceTimer);
         this._commitDebounceTimer = setTimeout(async () => {
@@ -649,7 +971,6 @@ export class VoiceController {
           }
         }, FAST_COMMIT_DEBOUNCE_MS);
       } else if (finalTranscript.trim().length > 2) {
-        // For short_text, wait slightly longer (1.5s after final chunk) so user can finish sentence
         if (this._commitDebounceTimer) clearTimeout(this._commitDebounceTimer);
         this._commitDebounceTimer = setTimeout(() => {
           stopAndProcess();
@@ -673,7 +994,7 @@ export class VoiceController {
         this._recognition = null;
         this.onNotice({
           type: 'error',
-          message: 'Microphone permission was denied. Allow mic access in browser settings or use tap buttons.',
+          message: 'Microphone permission was denied. Allow mic access or use tap buttons.',
         });
         this.interruptToManual();
         return;
@@ -682,18 +1003,7 @@ export class VoiceController {
       if (errCode === 'audio-capture') {
         this.onNotice({
           type: 'error',
-          message: 'Microphone is busy or unavailable (close other voice/mic apps and press Resume Voice).',
-        });
-        this.pause();
-        settled = true;
-        this._clearTimers();
-        return;
-      }
-
-      if (errCode === 'network') {
-        this.onNotice({
-          type: 'error',
-          message: 'Browser speech service network error. Check internet or use tap mode.',
+          message: 'Microphone is busy or unavailable. Close other mic apps and press Resume Voice.',
         });
         this.pause();
         settled = true;
@@ -723,25 +1033,8 @@ export class VoiceController {
     }
   }
 
-  async _handleTranscriptCandidates(candidates, runId) {
+  async _handleValidatedResult(result, matchedTranscript, runId) {
     if (runId !== this._runId || !this._currentItem) return;
-
-    this._setState(VOICE_STATES.VALIDATING);
-
-    let result;
-    let matchedTranscript = candidates[0] || '';
-    try {
-      const validated = await this._validateCandidates(candidates);
-      result = validated.result;
-      matchedTranscript = validated.matchedTranscript;
-    } catch {
-      result = {
-        status: 'ambiguous',
-        clarificationPrompt: 'Sorry, I could not validate that. Please try again.',
-      };
-    }
-
-    if (runId !== this._runId) return;
 
     if (result?.status === 'command') {
       const cmd = result.command;
@@ -766,7 +1059,6 @@ export class VoiceController {
 
     if (result?.status === 'valid') {
       this._clarifyRetries = 0;
-      // Speak concise confirmation readback so user hears exactly what was selected
       const confirmText =
         this._currentItem.type === 'short_text'
           ? 'Comment recorded.'
