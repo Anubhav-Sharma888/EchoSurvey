@@ -64,6 +64,8 @@ export default function SurveyScreen({
   voiceState,
   transcript,
   voiceNotice,
+  speechSupported,
+  onListenNow,
   onInterruptToManual,
   onSelectAnswer,
   onUpdateNote,
@@ -165,11 +167,24 @@ export default function SurveyScreen({
 
       {/* Live Voice Status & Transcript Pill */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
-        <div
-          className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${badge.classes}`}
-        >
-          <BadgeIcon className={`h-3.5 w-3.5 ${badge.spin ? 'animate-spin' : ''}`} />
-          <span>{badge.label}</span>
+        <div className="flex items-center gap-2">
+          <div
+            className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${badge.classes}`}
+          >
+            <BadgeIcon className={`h-3.5 w-3.5 ${badge.spin ? 'animate-spin' : ''}`} />
+            <span>{badge.label}</span>
+          </div>
+
+          {speechSupported && voiceState !== VOICE_STATES.LISTENING && onListenNow && (
+            <button
+              type="button"
+              onClick={onListenNow}
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-emerald-600 px-2.5 text-[11px] font-bold text-white transition hover:bg-emerald-700 active:scale-95"
+            >
+              <Mic className="h-3 w-3" />
+              Tap &amp; Speak
+            </button>
+          )}
         </div>
 
         <div className="min-w-0 flex-1 text-right text-xs text-slate-600 truncate">

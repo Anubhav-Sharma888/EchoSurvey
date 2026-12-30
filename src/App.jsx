@@ -115,9 +115,7 @@ export default function App() {
   const [currentIndex, setCurrentIndex] = useState(0);
 
   const [voiceState, setVoiceState] = useState(VOICE_STATES.MANUAL_IDLE);
-  const [voiceLang, setVoiceLang] = useState(() =>
-    typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en-IN'
-  );
+  const [voiceLang, setVoiceLang] = useState('en-US');
   const [transcript, setTranscript] = useState({ interim: '', final: '' });
   const [voiceNotice, setVoiceNotice] = useState(null);
 
@@ -722,6 +720,11 @@ export default function App() {
               voiceState={voiceState}
               transcript={transcript}
               voiceNotice={voiceNotice}
+              speechSupported={speechSupported}
+              onListenNow={() => {
+                const entry = flatItems[currentIndex];
+                if (entry) voiceControllerRef.current?.listenNow(entry.item, entry.section);
+              }}
               onInterruptToManual={handleInterruptToManual}
               onSelectAnswer={handleSelectAnswer}
               onUpdateNote={handleUpdateNote}

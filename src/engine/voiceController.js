@@ -33,13 +33,7 @@ function isMobileDevice() {
 }
 
 function getDefaultLang() {
-  if (typeof navigator !== 'undefined' && navigator.language) {
-    const raw = navigator.language.toLowerCase();
-    if (raw.startsWith('en-in')) return 'en-IN';
-    if (raw.startsWith('en-gb')) return 'en-GB';
-    if (raw.startsWith('en')) return 'en-US';
-  }
-  return 'en-IN';
+  return 'en-US';
 }
 
 /**
@@ -125,6 +119,7 @@ export class VoiceController {
     this._clarifyRetries = 0;
     this._currentItem = null;
     this._currentSection = null;
+    this._currentUtterance = null;
     this._lang = lang;
     // Never run concurrent getUserMedia/MediaRecorder while SpeechRecognition is active:
     // on Windows, macOS, Android, and iOS, holding a MediaRecorder mic stream starves
@@ -339,6 +334,34 @@ export class VoiceController {
     this.startItem(this._currentItem, this._currentSection, { skipIntro: true });
   }
 
+  /**
+   * Direct Push-to-Talk: starts SpeechRecognition immediately inside the user's
+   * click gesture with ZERO TTS beforehand (eliminates Bluetooth/Windows TTS->STT
+   * audio-session switching issues).
+   */
+  listenNow(item, section) {
+    if (!item) return;
+    if (!isSpeechRecognitionSupported()) {
+      this.onNotice({
+        type: 'warning',
+        message: 'Speech recognition is not supported in this browser. Please use tap mode.',
+      });
+      return;
+    }
+
+    const runId = ++this._runId;
+    this._clearTimers();
+    this._cancelSpeech();
+    this._abortRecognition();
+
+    this._currentItem = item;
+    this._currentSection = section;
+    this._clarifyRetries = 0;
+
+    this.onTranscript({ interim: '', final: '' });
+    this._beginListening(runId, { allowQuickRetry: false });
+  }
+
   _buildItemPrompt(item) {
     if (item.type === 'likert_5') {
       return `Item ${item.number}: ${item.text}. Rate 1 to 5.`;
@@ -368,15 +391,19 @@ export class VoiceController {
         }
 
         const utterance = new SpeechSynthesisUtterance(texts[idx]);
+        // Keep strong reference so Chrome does not garbage-collect utterance mid-speech
+        this._currentUtterance = utterance;
         utterance.lang = this._lang;
         utterance.rate = 1.02;
         utterance.pitch = 1.0;
 
         utterance.onend = () => {
+          this._currentUtterance = null;
           idx += 1;
           speakNext();
         };
         utterance.onerror = () => {
+          this._currentUtterance = null;
           if (runId !== this._runId) {
             resolve(false);
             return;
@@ -454,7 +481,7 @@ export class VoiceController {
     return firstResult;
   }
 
-  async _beginListening(runId) {
+  async _beginListening(runId, { allowQuickRetry = true } = {}) {
     if (runId !== this._runId) return;
 
     const RecognitionCtor = getSpeechRecognitionCtor();
@@ -464,6 +491,7 @@ export class VoiceController {
     }
 
     this._setState(VOICE_STATES.LISTENING);
+    this.onNotice({ type: 'info', message: 'Listening — speak your rating (1–5) now…' });
 
     // Release any lingering MediaRecorder stream so SpeechRecognition has exclusive mic access
     if (this.audioRecorder && this.audioRecorder.isRecording) {
@@ -485,7 +513,10 @@ export class VoiceController {
     let finalTranscript = '';
     let latestInterim = '';
     let latestAlternatives = [];
+    let soundDetected = false;
+    let speechDetected = false;
     let settled = false;
+    const startedAt = Date.now();
 
     const stopAndProcess = async () => {
       if (settled || runId !== this._runId) return;
@@ -497,6 +528,9 @@ export class VoiceController {
         recognition.onresult = null;
         recognition.onerror = null;
         recognition.onend = null;
+        recognition.onaudiostart = null;
+        recognition.onsoundstart = null;
+        recognition.onspeechstart = null;
         try {
           recognition.stop();
         } catch {
@@ -511,6 +545,30 @@ export class VoiceController {
         ...latestAlternatives,
       ].filter(Boolean);
 
+      // Chrome post-TTS quirk: sometimes recognition closes in <2s right after TTS
+      // before the mic audio session finishes switching. Auto-retry once silently!
+      if (
+        candidates.length === 0 &&
+        allowQuickRetry &&
+        Date.now() - startedAt < 2200
+      ) {
+        this._delayTimer = setTimeout(() => {
+          this._delayTimer = null;
+          if (runId === this._runId) {
+            this._beginListening(runId, { allowQuickRetry: false });
+          }
+        }, 350);
+        return;
+      }
+
+      if (candidates.length === 0 && !soundDetected) {
+        this.onNotice({
+          type: 'warning',
+          message:
+            'No microphone audio detected. Check your active mic input in browser settings or tap an answer.',
+        });
+      }
+
       await this._handleTranscriptCandidates(candidates, runId);
     };
 
@@ -522,6 +580,24 @@ export class VoiceController {
     };
 
     resetListenTimeout();
+
+    recognition.onaudiostart = () => {
+      if (runId !== this._runId || settled) return;
+      this.onNotice({ type: 'info', message: 'Mic active — speak 1 to 5 now…' });
+    };
+
+    recognition.onsoundstart = () => {
+      if (runId !== this._runId || settled) return;
+      soundDetected = true;
+      this.onNotice({ type: 'info', message: 'Hearing sound…' });
+    };
+
+    recognition.onspeechstart = () => {
+      if (runId !== this._runId || settled) return;
+      soundDetected = true;
+      speechDetected = true;
+      this.onNotice({ type: 'info', message: 'Hearing speech…' });
+    };
 
     recognition.onresult = (event) => {
       if (runId !== this._runId || settled) return;
