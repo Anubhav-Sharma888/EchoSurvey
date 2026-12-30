@@ -12,7 +12,7 @@ export const VOICE_STATES = {
 const MAX_CLARIFY_RETRIES = 2;
 const POST_TTS_DELAY_MS = 350;
 const LISTEN_TIMEOUT_MS = 8000;
-const FAST_COMMIT_DEBOUNCE_MS = 450;
+const FAST_COMMIT_DEBOUNCE_MS = 150;
 
 export function getSpeechRecognitionCtor() {
   if (typeof window === 'undefined') return null;
@@ -560,15 +560,18 @@ export class VoiceController {
         final: finalTranscript,
       });
 
-      // Fast-commit debounce: for likert_5 & yes_no, once the speaker pauses 450ms after
-      // a recognizable rating or command, commit immediately instead of waiting 8 seconds!
+      // Fast-commit debounce: for likert_5 & yes_no, commit within 150ms of hearing a valid
+      // rating or command — check newest chunk & interim FIRST so prior noise never blocks it.
       if (this._currentItem?.type !== 'short_text') {
         if (this._commitDebounceTimer) clearTimeout(this._commitDebounceTimer);
         this._commitDebounceTimer = setTimeout(async () => {
           if (settled || runId !== this._runId) return;
-          const quickCandidates = [finalTranscript, latestInterim, ...latestAlternatives].filter(
-            Boolean
-          );
+          const quickCandidates = [
+            finalChunk.trim(),
+            latestInterim,
+            ...latestAlternatives,
+            finalTranscript,
+          ].filter(Boolean);
           const { result } = await this._validateCandidates(quickCandidates);
           if (runId !== this._runId || settled) return;
           if (result?.status === 'valid' || result?.status === 'command') {

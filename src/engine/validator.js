@@ -55,8 +55,10 @@ const STRONG_NUMBER_WORDS = [
 ];
 
 const SOFT_HOMOPHONES = [
-  { pattern: /\b(?:to|too)\b/g, value: 2 },
-  { pattern: /\bfor\b/g, value: 4 },
+  { pattern: /\b(?:to|too|tu)\b/g, value: 2 },
+  { pattern: /\b(?:free|thee)\b/g, value: 3 },
+  { pattern: /\b(?:for|fore|floor)\b/g, value: 4 },
+  { pattern: /\b(?:fine|hive)\b/g, value: 5 },
 ];
 
 const YES_PATTERN = /\b(yes|yeah|yep|yup|correct|confirm|confirmed|sure|affirmative)\b/gi;
@@ -220,8 +222,8 @@ function validateLikert5(raw, scale) {
   const trimmedWords = lower.replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
   const isStandaloneOrLeadingHomophone =
     trimmedWords.length > 0 &&
-    (['to', 'too', 'for'].includes(trimmedWords[0]) &&
-      (trimmedWords.length <= 3 || /^(?:to|too|for)\s*[,.;:\-–—]/i.test(raw.trim()) || /^(?:to|too|for)\s+(?:because|since|as|it)\b/i.test(raw.trim())));
+    (['to', 'too', 'tu', 'free', 'thee', 'for', 'fore', 'floor', 'fine', 'hive'].includes(trimmedWords[0]) &&
+      (trimmedWords.length <= 3 || /^(?:to|too|tu|free|thee|for|fore|floor|fine|hive)\s*[,.;:\-–—]/i.test(raw.trim()) || /^(?:to|too|tu|free|thee|for|fore|floor|fine|hive)\s+(?:because|since|as|it)\b/i.test(raw.trim())));
 
   if (hasChoiceHomophone || (seenValues.size === 0 && isStandaloneOrLeadingHomophone)) {
     for (const { pattern, value } of SOFT_HOMOPHONES) {
@@ -245,6 +247,30 @@ function validateLikert5(raw, scale) {
       const word = prefixedHomophone[1].toLowerCase();
       const value = word === 'for' ? 4 : 2;
       recordMatch(value, prefixedHomophone.index, prefixedHomophone.index + prefixedHomophone[0].length, true);
+    }
+  }
+
+  // 5. Scale-aware glued-digit recovery (e.g., user repeats "3" -> STT produces "33" or "32")
+  // When scale values are single digits (e.g. 1..5), extract the LATEST valid digit from glued numbers.
+  if (seenValues.size === 0) {
+    const numericScaleVals = scale
+      .map((s) => Number(s.value))
+      .filter((n) => Number.isFinite(n));
+    const maxScaleVal = numericScaleVals.length > 0 ? Math.max(...numericScaleVals) : 5;
+    const minScaleVal = numericScaleVals.length > 0 ? Math.min(...numericScaleVals) : 1;
+
+    if (maxScaleVal <= 9 && minScaleVal >= 0) {
+      const gluedMatch = working.match(/\b([0-9]{2,6})\b/);
+      if (gluedMatch) {
+        const digits = gluedMatch[1]
+          .split('')
+          .map((d) => Number(d))
+          .filter((n) => n >= minScaleVal && n <= maxScaleVal);
+        if (digits.length > 0) {
+          const latestDigit = digits[digits.length - 1];
+          recordMatch(latestDigit, gluedMatch.index, gluedMatch.index + gluedMatch[0].length, true);
+        }
+      }
     }
   }
 

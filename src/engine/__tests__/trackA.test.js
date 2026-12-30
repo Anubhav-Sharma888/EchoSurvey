@@ -38,6 +38,15 @@ describe('Track B Stub Contracts', () => {
     const rYn = await validateResponse('yes', { id: 'Q_YN', type: 'yes_no' });
     expect(rYn.status).toBe('valid');
     expect(rYn.value).toBe('yes');
+
+    // Glued repeated digits on single-digit 1-5 scale take the latest valid digit
+    const rGluedRepeat = await validateResponse('33', likertQ);
+    expect(rGluedRepeat.status).toBe('valid');
+    expect(rGluedRepeat.value).toBe(3);
+
+    const rGluedCorrect = await validateResponse('32', likertQ);
+    expect(rGluedCorrect.status).toBe('valid');
+    expect(rGluedCorrect.value).toBe(2);
   });
 
   it('generateCheckedPdf returns { blob, base64, filename }', async () => {
