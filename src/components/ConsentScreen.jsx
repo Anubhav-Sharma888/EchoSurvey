@@ -7,9 +7,12 @@ import {
   Volume2,
   CheckCircle2,
   Leaf,
+  FileUp,
 } from 'lucide-react';
 
 export default function ConsentScreen({
+  questionsConfig,
+  isCustomConfig,
   speechSupported,
   researchConsent,
   audioConsent,
@@ -17,22 +20,45 @@ export default function ConsentScreen({
   onAudioConsentChange,
   onStartHandsFree,
   onStartManual,
+  onOpenImportModal,
 }) {
+  const totalRequired = (questionsConfig?.sections || [])
+    .flatMap((s) => s.items)
+    .filter((i) => i.required).length;
+  const thematicSectionCount = Math.max(
+    (questionsConfig?.sections || []).filter((s) => s.id !== 'sec_comments').length,
+    1
+  );
+
   return (
     <div className="space-y-5">
       {/* Header card */}
       <div className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-        <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
-          <Leaf className="h-3.5 w-3.5" />
-          Fuzzy Delphi Method (FDM) · 50 Parameters
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+            <Leaf className="h-3.5 w-3.5" />
+            {isCustomConfig ? 'Imported Survey' : 'Fuzzy Delphi Method (FDM)'} · {totalRequired}{' '}
+            Items
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenImportModal}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+          >
+            <FileUp className="h-3.5 w-3.5" />
+            Load PDF / Word
+          </button>
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          EV Environmental Sustainability Expert Survey
+
+        <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+          {questionsConfig?.title || 'EchoSurvey Expert Questionnaire'}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">
-          Rate 50 environmental sustainability indicators across 7 thematic domains on a 1–5
-          importance scale. Switch seamlessly between <strong>Hands-Free Voice</strong> and{' '}
-          <strong>Manual Tap</strong> at any point—tapping any answer immediately pauses voice.
+          Evaluate {totalRequired} items across {thematicSectionCount} section
+          {thematicSectionCount > 1 ? 's' : ''}. Switch seamlessly between{' '}
+          <strong>Hands-Free Voice</strong> and <strong>Manual Tap</strong> at any point—tapping any
+          answer immediately pauses voice.
         </p>
 
         <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">

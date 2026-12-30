@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Trash2, Leaf } from 'lucide-react';
-import questionsConfig from './data/questions.json';
+import defaultQuestionsConfig from './data/questions.json';
 import {
   VoiceController,
   VOICE_STATES,
@@ -12,8 +12,22 @@ import ProfileScreen from './components/ProfileScreen.jsx';
 import SurveyScreen from './components/SurveyScreen.jsx';
 import FloatingVoiceBar from './components/FloatingVoiceBar.jsx';
 import ReviewSubmitScreen from './components/ReviewSubmitScreen.jsx';
+import ImportSurveyModal from './components/ImportSurveyModal.jsx';
 
 const DRAFT_STORAGE_KEY = 'ev_fdm_survey_draft_v1';
+const CUSTOM_CONFIG_KEY = 'echosurvey_custom_config_v1';
+
+function loadCustomConfig() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && Array.isArray(parsed.sections) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 function getTodayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -51,6 +65,10 @@ function loadSavedDraft() {
 export default function App() {
   const speechSupported = useMemo(() => isSpeechRecognitionSupported(), []);
 
+  const [customConfig, setCustomConfig] = useState(() => loadCustomConfig());
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const questionsConfig = customConfig || defaultQuestionsConfig;
+
   const flatItems = useMemo(() => {
     const list = [];
     for (const section of questionsConfig.sections) {
@@ -59,7 +77,7 @@ export default function App() {
       }
     }
     return list;
-  }, []);
+  }, [questionsConfig]);
 
   const [savedDraft, setSavedDraft] = useState(() => loadSavedDraft());
 
@@ -278,10 +296,48 @@ export default function App() {
     };
   }, [startVoiceAtIndex]);
 
-  // Keep audioConsent synced to VoiceController
+  // Keep audioConsent and active questionsConfig synced to VoiceController
   useEffect(() => {
     voiceControllerRef.current?.setAudioConsent(audioConsent);
   }, [audioConsent]);
+
+  useEffect(() => {
+    if (voiceControllerRef.current) {
+      voiceControllerRef.current.questionsConfig = questionsConfig;
+      voiceControllerRef.current._introSpoken = false;
+      voiceControllerRef.current._announcedSections?.clear();
+    }
+  }, [questionsConfig]);
+
+  const handleApplyCustomConfig = (newConfig) => {
+    handleInterruptToManual();
+    setCustomConfig(newConfig);
+    setResponses({});
+    setAdditionalComments('');
+    setCurrentIndex(0);
+    setSavedDraft(null);
+    try {
+      window.localStorage.setItem(CUSTOM_CONFIG_KEY, JSON.stringify(newConfig));
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleResetDefaultConfig = () => {
+    handleInterruptToManual();
+    setCustomConfig(null);
+    setResponses({});
+    setAdditionalComments('');
+    setCurrentIndex(0);
+    setSavedDraft(null);
+    try {
+      window.localStorage.removeItem(CUSTOM_CONFIG_KEY);
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
 
   // Handlers
   const handleResumeDraft = () => {
@@ -492,6 +548,8 @@ export default function App() {
 
         {screen === 'consent' && (
           <ConsentScreen
+            questionsConfig={questionsConfig}
+            isCustomConfig={Boolean(customConfig)}
             speechSupported={speechSupported}
             researchConsent={researchConsent}
             audioConsent={audioConsent}
@@ -499,6 +557,7 @@ export default function App() {
             onAudioConsentChange={setAudioConsent}
             onStartHandsFree={() => handleStartFromConsent('voice')}
             onStartManual={() => handleStartFromConsent('manual')}
+            onOpenImportModal={() => setImportModalOpen(true)}
           />
         )}
 
@@ -564,6 +623,14 @@ export default function App() {
           />
         )}
       </main>
+
+      <ImportSurveyModal
+        isOpen={importModalOpen}
+        isCustomActive={Boolean(customConfig)}
+        onClose={() => setImportModalOpen(false)}
+        onApplyConfig={handleApplyCustomConfig}
+        onResetDefault={handleResetDefaultConfig}
+      />
     </div>
   );
 }

@@ -87,8 +87,14 @@ export default function ReviewSubmitScreen({
     setSubmitError('');
 
     try {
+      const orderedItemIds = flatItems
+        .map((f) => f.item.id)
+        .filter((id) => id !== 'additional_comments');
+
       const finalPayload = {
         ...surveyPayload,
+        surveyTitle: questionsConfig?.shortTitle || questionsConfig?.title || 'Responses',
+        itemIds: orderedItemIds,
         submittedAt: new Date().toISOString(),
       };
 
