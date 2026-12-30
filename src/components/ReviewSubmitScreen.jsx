@@ -16,6 +16,7 @@ import {
 import { AudioProofRecorder } from '../engine/audioRecorder.js';
 import { generateCheckedPdf } from '../engine/pdfGenerator.js';
 import { submitSurveyBundle, downloadBlobLocally } from '../services/submitter.js';
+import { submitResponseToSupabase } from '../services/supabaseClient.js';
 
 const VERIFICATION_SECONDS = 10;
 
@@ -23,6 +24,7 @@ export default function ReviewSubmitScreen({
   questionsConfig,
   flatItems,
   surveyPayload,
+  remoteSurvey = null,
   sessionAudioRecorder,
   onJumpToItem,
   onBackToSurvey,
@@ -115,23 +117,34 @@ export default function ReviewSubmitScreen({
         setExportedAudio(audioResult);
       }
 
-      // 3. Submit bundle
-      const endpointUrl = import.meta.env.VITE_SUBMIT_ENDPOINT || '';
-      const bundle = {
-        surveyPayload: finalPayload,
-        pdf: {
-          filename: pdfResult.filename,
-          base64: pdfResult.base64,
-        },
-        audio: audioResult
-          ? {
-              mimeType: audioResult.mimeType,
-              base64: audioResult.base64,
-            }
-          : null,
-      };
-
-      const res = await submitSurveyBundle(bundle, endpointUrl);
+      // 3. Submit: if opened via a shared /s/<slug> link, submit privately to creator's Supabase;
+      //    otherwise fall back to Apps Script / local-only submitSurveyBundle.
+      let res;
+      if (remoteSurvey?.id) {
+        res = await submitResponseToSupabase({
+          surveyId: remoteSurvey.id,
+          surveyPayload: finalPayload,
+          pdfBlob: pdfResult.blob,
+          audioBlob: audioResult?.blob || null,
+          audioMimeType: audioResult?.mimeType || '',
+        });
+      } else {
+        const endpointUrl = import.meta.env.VITE_SUBMIT_ENDPOINT || '';
+        const bundle = {
+          surveyPayload: finalPayload,
+          pdf: {
+            filename: pdfResult.filename,
+            base64: pdfResult.base64,
+          },
+          audio: audioResult
+            ? {
+                mimeType: audioResult.mimeType,
+                base64: audioResult.base64,
+              }
+            : null,
+        };
+        res = await submitSurveyBundle(bundle, endpointUrl);
+      }
       setSubmitResult(res);
       onClearDraftAfterSubmit();
     } catch (err) {

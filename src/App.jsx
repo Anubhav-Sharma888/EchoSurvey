@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Trash2, Leaf } from 'lucide-react';
+import { RotateCcw, Trash2, Leaf, Share2, Loader2 } from 'lucide-react';
 import defaultQuestionsConfig from './data/questions.json';
 import {
   VoiceController,
@@ -13,6 +13,14 @@ import SurveyScreen from './components/SurveyScreen.jsx';
 import FloatingVoiceBar from './components/FloatingVoiceBar.jsx';
 import ReviewSubmitScreen from './components/ReviewSubmitScreen.jsx';
 import ImportSurveyModal from './components/ImportSurveyModal.jsx';
+import CreatorDashboardModal from './components/CreatorDashboardModal.jsx';
+import { supabase, fetchSurveyBySlug } from './services/supabaseClient.js';
+
+function getSlugFromLocation() {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/s\/([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : null;
+}
 
 const DRAFT_STORAGE_KEY = 'ev_fdm_survey_draft_v1';
 const CUSTOM_CONFIG_KEY = 'echosurvey_custom_config_v1';
@@ -67,7 +75,17 @@ export default function App() {
 
   const [customConfig, setCustomConfig] = useState(() => loadCustomConfig());
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const questionsConfig = customConfig || defaultQuestionsConfig;
+  const [creatorModalOpen, setCreatorModalOpen] = useState(false);
+  const [authUser, setAuthUser] = useState(null);
+
+  const [remoteSurvey, setRemoteSurvey] = useState(null);
+  const [loadingRemoteSurvey, setLoadingRemoteSurvey] = useState(() =>
+    Boolean(getSlugFromLocation())
+  );
+  const [remoteSurveyError, setRemoteSurveyError] = useState('');
+
+  const questionsConfig =
+    remoteSurvey?.questions_config || customConfig || defaultQuestionsConfig;
 
   const flatItems = useMemo(() => {
     const list = [];
@@ -301,6 +319,49 @@ export default function App() {
     };
   }, [startVoiceAtIndex]);
 
+  // Subscribe to Supabase Auth session for Creator Studio
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (active) setAuthUser(data?.session?.user || null);
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (active) setAuthUser(session?.user || null);
+    });
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  // Load shared survey automatically if opened via /s/<slug>
+  useEffect(() => {
+    const slug = getSlugFromLocation();
+    if (!slug) return;
+    let active = true;
+    setLoadingRemoteSurvey(true);
+    fetchSurveyBySlug(slug)
+      .then((data) => {
+        if (!active) return;
+        if (!data) {
+          setRemoteSurveyError('This survey link is closed or does not exist.');
+        } else {
+          setRemoteSurvey(data);
+        }
+      })
+      .catch(() => {
+        if (active) setRemoteSurveyError('Unable to load this shared survey right now.');
+      })
+      .finally(() => {
+        if (active) setLoadingRemoteSurvey(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Keep audioConsent and active questionsConfig synced to VoiceController
   useEffect(() => {
     voiceControllerRef.current?.setAudioConsent(audioConsent);
@@ -502,25 +563,55 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1" aria-label="Survey step progress">
-            {stepOrder.map((s, i) => (
-              <span
-                key={s}
-                className={`h-1.5 rounded-full transition-all ${
-                  i === stepIdx
-                    ? 'w-6 bg-emerald-600'
-                    : i < stepIdx
-                      ? 'w-3 bg-emerald-300'
-                      : 'w-3 bg-slate-200'
-                }`}
-              />
-            ))}
+          <div className="flex items-center gap-2">
+            {!remoteSurvey && (
+              <button
+                type="button"
+                onClick={() => setCreatorModalOpen(true)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>{authUser ? 'Creator Studio' : 'Share / Login'}</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-1" aria-label="Survey step progress">
+              {stepOrder.map((s, i) => (
+                <span
+                  key={s}
+                  className={`h-1.5 rounded-full transition-all ${
+                    i === stepIdx
+                      ? 'w-6 bg-emerald-600'
+                      : i < stepIdx
+                        ? 'w-3 bg-emerald-300'
+                        : 'w-3 bg-slate-200'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="mx-auto max-w-xl px-4 py-5">
+        {loadingRemoteSurvey ? (
+          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white p-10 text-center shadow-sm ring-1 ring-slate-200">
+            <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+            <p className="text-sm font-medium text-slate-600">Loading shared survey…</p>
+          </div>
+        ) : remoteSurveyError ? (
+          <div className="rounded-2xl bg-rose-50 p-6 text-center text-sm text-rose-800 ring-1 ring-rose-200">
+            <p className="font-bold">{remoteSurveyError}</p>
+            <a
+              href="/"
+              className="mt-3 inline-block rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+            >
+              Go to EchoSurvey Home
+            </a>
+          </div>
+        ) : (
+          <>
         {/* Crash-recovery Resume Prompt */}
         {savedDraft && screen === 'consent' && (
           <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
@@ -628,6 +719,7 @@ export default function App() {
             questionsConfig={questionsConfig}
             flatItems={flatItems}
             surveyPayload={surveyPayload}
+            remoteSurvey={remoteSurvey}
             sessionAudioRecorder={audioRecorderRef.current}
             onJumpToItem={(idx) => {
               setCurrentIndex(idx);
@@ -637,6 +729,8 @@ export default function App() {
             onClearDraftAfterSubmit={handleClearDraftAfterSubmit}
           />
         )}
+          </>
+        )}
       </main>
 
       <ImportSurveyModal
@@ -645,6 +739,13 @@ export default function App() {
         onClose={() => setImportModalOpen(false)}
         onApplyConfig={handleApplyCustomConfig}
         onResetDefault={handleResetDefaultConfig}
+      />
+
+      <CreatorDashboardModal
+        isOpen={creatorModalOpen}
+        user={authUser}
+        currentQuestionsConfig={questionsConfig}
+        onClose={() => setCreatorModalOpen(false)}
       />
     </div>
   );
