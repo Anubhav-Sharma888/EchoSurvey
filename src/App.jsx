@@ -1,0 +1,569 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCcw, Trash2, Leaf } from 'lucide-react';
+import questionsConfig from './data/questions.json';
+import {
+  VoiceController,
+  VOICE_STATES,
+  isSpeechRecognitionSupported,
+} from './engine/voiceController.js';
+import { AudioProofRecorder } from './engine/audioRecorder.js';
+import ConsentScreen from './components/ConsentScreen.jsx';
+import ProfileScreen from './components/ProfileScreen.jsx';
+import SurveyScreen from './components/SurveyScreen.jsx';
+import FloatingVoiceBar from './components/FloatingVoiceBar.jsx';
+import ReviewSubmitScreen from './components/ReviewSubmitScreen.jsx';
+
+const DRAFT_STORAGE_KEY = 'ev_fdm_survey_draft_v1';
+
+function getTodayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function createInitialProfile() {
+  return {
+    name: '',
+    expertId: '',
+    designation: '',
+    organization: '',
+    expertise: '',
+    experienceYears: '',
+    date: getTodayIsoDate(),
+  };
+}
+
+function loadSavedDraft() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const hasResponses = parsed?.responses && Object.keys(parsed.responses).length > 0;
+    const hasProfile = Boolean(parsed?.profile?.name?.trim());
+    if (hasResponses || hasProfile) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const speechSupported = useMemo(() => isSpeechRecognitionSupported(), []);
+
+  const flatItems = useMemo(() => {
+    const list = [];
+    for (const section of questionsConfig.sections) {
+      for (const item of section.items) {
+        list.push({ item, section });
+      }
+    }
+    return list;
+  }, []);
+
+  const [savedDraft, setSavedDraft] = useState(() => loadSavedDraft());
+
+  const [screen, setScreen] = useState('consent'); // 'consent' | 'profile' | 'survey' | 'review'
+  const [preferredMode, setPreferredMode] = useState('manual'); // 'voice' | 'manual'
+
+  const [researchConsent, setResearchConsent] = useState(false);
+  const [audioConsent, setAudioConsent] = useState(false);
+  const [consentTimestamp, setConsentTimestamp] = useState(null);
+
+  const [profile, setProfile] = useState(createInitialProfile);
+  const [responses, setResponses] = useState({});
+  const [additionalComments, setAdditionalComments] = useState('');
+  const [currentIndex, setCurrentIndex] = useState(0);
+
+  const [voiceState, setVoiceState] = useState(VOICE_STATES.MANUAL_IDLE);
+  const [transcript, setTranscript] = useState({ interim: '', final: '' });
+  const [voiceNotice, setVoiceNotice] = useState(null);
+
+  const audioRecorderRef = useRef(null);
+  if (!audioRecorderRef.current) {
+    audioRecorderRef.current = new AudioProofRecorder();
+  }
+
+  const voiceControllerRef = useRef(null);
+  const autoAdvanceTimerRef = useRef(null);
+
+  // Refs to avoid stale closures inside async VoiceController callbacks
+  const latestStateRef = useRef({
+    currentIndex,
+    responses,
+    additionalComments,
+    flatItems,
+  });
+  latestStateRef.current = {
+    currentIndex,
+    responses,
+    additionalComments,
+    flatItems,
+  };
+
+  // Compute exact surveyPayload contract
+  const surveyPayload = useMemo(() => {
+    const entries = Object.values(responses);
+    const voiceCount = entries.filter((e) => e.mode === 'voice').length;
+    const manualCount = entries.filter((e) => e.mode === 'manual').length;
+
+    return {
+      submittedAt: null,
+      consent: {
+        research: Boolean(researchConsent),
+        audio: Boolean(audioConsent),
+        timestamp: consentTimestamp || new Date().toISOString(),
+      },
+      profile,
+      responses,
+      additionalComments,
+      modeSummary: {
+        voiceCount,
+        manualCount,
+      },
+    };
+  }, [researchConsent, audioConsent, consentTimestamp, profile, responses, additionalComments]);
+
+  // Auto-save to localStorage whenever progress changes (once past consent or any input exists)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const hasProgress =
+      screen !== 'consent' ||
+      Object.keys(responses).length > 0 ||
+      Boolean(profile.name.trim()) ||
+      Boolean(additionalComments.trim());
+
+    if (!hasProgress) return;
+
+    try {
+      const snapshot = {
+        savedAt: new Date().toISOString(),
+        screen,
+        preferredMode,
+        researchConsent,
+        audioConsent,
+        consentTimestamp,
+        profile,
+        responses,
+        additionalComments,
+        currentIndex,
+      };
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    screen,
+    preferredMode,
+    researchConsent,
+    audioConsent,
+    consentTimestamp,
+    profile,
+    responses,
+    additionalComments,
+    currentIndex,
+  ]);
+
+  const findNextUnansweredIndex = useCallback(
+    (startFrom = 0, responsesMap = responses) => {
+      for (let i = startFrom; i < flatItems.length; i += 1) {
+        const { item } = flatItems[i];
+        if (item.id === 'additional_comments') continue;
+        if (!responsesMap[item.id]) return i;
+      }
+      for (let i = 0; i < startFrom; i += 1) {
+        const { item } = flatItems[i];
+        if (item.id === 'additional_comments') continue;
+        if (!responsesMap[item.id]) return i;
+      }
+      return Math.min(startFrom, flatItems.length - 1);
+    },
+    [flatItems, responses]
+  );
+
+  const startVoiceAtIndex = useCallback(
+    (idx, { skipIntro = false } = {}) => {
+      const ctrl = voiceControllerRef.current;
+      const entry = latestStateRef.current.flatItems[idx];
+      if (!ctrl || !entry) return;
+      setCurrentIndex(idx);
+      setVoiceNotice(null);
+      ctrl.startItem(entry.item, entry.section, { skipIntro });
+    },
+    []
+  );
+
+  const handleInterruptToManual = useCallback(() => {
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    voiceControllerRef.current?.interruptToManual();
+  }, []);
+
+  // Initialize VoiceController once
+  useEffect(() => {
+    const controller = new VoiceController({
+      questionsConfig,
+      audioRecorder: audioRecorderRef.current,
+      audioConsent,
+      onStateChange: (nextState) => {
+        setVoiceState(nextState);
+      },
+      onTranscript: (t) => {
+        setTranscript(t);
+      },
+      onNotice: (notice) => {
+        setVoiceNotice(notice);
+      },
+      onAnswer: ({ item, value, label, note }) => {
+        const { currentIndex: idx, flatItems: items } = latestStateRef.current;
+
+        if (item.id === 'additional_comments') {
+          setAdditionalComments(String(value || ''));
+        } else {
+          setResponses((prev) => ({
+            ...prev,
+            [item.id]: {
+              value,
+              label,
+              mode: 'voice',
+              note: prev[item.id]?.note || note || '',
+              timestamp: new Date().toISOString(),
+            },
+          }));
+        }
+
+        setVoiceNotice({
+          type: 'info',
+          message: `Recorded ${item.id}: ${value}${label && label !== value ? ` (${label})` : ''}`,
+        });
+
+        // Auto-advance to next item in hands-free mode
+        const nextIdx = idx + 1;
+        if (nextIdx < items.length) {
+          autoAdvanceTimerRef.current = setTimeout(() => {
+            autoAdvanceTimerRef.current = null;
+            startVoiceAtIndex(nextIdx, { skipIntro: true });
+          }, 350);
+        } else {
+          controller.interruptToManual();
+          setScreen('review');
+        }
+      },
+      onCommand: (cmd) => {
+        const { currentIndex: idx, flatItems: items } = latestStateRef.current;
+        if (cmd === 'back') {
+          const prevIdx = Math.max(0, idx - 1);
+          startVoiceAtIndex(prevIdx, { skipIntro: true });
+        } else if (cmd === 'skip') {
+          const nextIdx = idx + 1;
+          if (nextIdx < items.length) {
+            startVoiceAtIndex(nextIdx, { skipIntro: true });
+          } else {
+            controller.interruptToManual();
+            setScreen('review');
+          }
+        }
+      },
+      onComplete: () => {
+        setScreen('review');
+      },
+    });
+
+    voiceControllerRef.current = controller;
+    return () => {
+      if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
+      controller.destroy();
+    };
+  }, [startVoiceAtIndex]);
+
+  // Keep audioConsent synced to VoiceController
+  useEffect(() => {
+    voiceControllerRef.current?.setAudioConsent(audioConsent);
+  }, [audioConsent]);
+
+  // Handlers
+  const handleResumeDraft = () => {
+    if (!savedDraft) return;
+    setResearchConsent(Boolean(savedDraft.researchConsent ?? true));
+    setAudioConsent(Boolean(savedDraft.audioConsent));
+    setConsentTimestamp(savedDraft.consentTimestamp || new Date().toISOString());
+    setPreferredMode(savedDraft.preferredMode || 'manual');
+    setProfile({ ...createInitialProfile(), ...(savedDraft.profile || {}) });
+    const restoredResponses = savedDraft.responses || {};
+    setResponses(restoredResponses);
+    setAdditionalComments(savedDraft.additionalComments || '');
+    const nextIdx = findNextUnansweredIndex(savedDraft.currentIndex || 0, restoredResponses);
+    setCurrentIndex(nextIdx);
+    setScreen(savedDraft.screen === 'review' ? 'review' : 'survey');
+    setSavedDraft(null);
+  };
+
+  const handleDiscardDraft = () => {
+    try {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setSavedDraft(null);
+  };
+
+  const handleStartFromConsent = (mode) => {
+    setPreferredMode(mode);
+    setConsentTimestamp(new Date().toISOString());
+    setSavedDraft(null);
+    setScreen('profile');
+  };
+
+  const handleProfileChange = (key, value) => {
+    setProfile((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleProfileContinue = () => {
+    const startIdx = findNextUnansweredIndex(0, responses);
+    setCurrentIndex(startIdx);
+    setScreen('survey');
+    if (preferredMode === 'voice' && speechSupported) {
+      // Start hands-free voice loop after screen mounts
+      setTimeout(() => {
+        startVoiceAtIndex(startIdx, { skipIntro: false });
+      }, 150);
+    }
+  };
+
+  const handleSelectAnswer = (item, value, label, mode = 'manual', { autoAdvance = true } = {}) => {
+    setResponses((prev) => ({
+      ...prev,
+      [item.id]: {
+        value,
+        label,
+        mode,
+        note: prev[item.id]?.note || '',
+        timestamp: new Date().toISOString(),
+      },
+    }));
+
+    if (autoAdvance && item.type !== 'short_text') {
+      if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = setTimeout(() => {
+        autoAdvanceTimerRef.current = null;
+        setCurrentIndex((prev) => Math.min(prev + 1, flatItems.length - 1));
+      }, 220);
+    }
+  };
+
+  const handleUpdateNote = (itemId, noteText) => {
+    setResponses((prev) => {
+      const existing = prev[itemId];
+      if (!existing) {
+        return {
+          ...prev,
+          [itemId]: {
+            value: null,
+            label: '',
+            mode: 'manual',
+            note: noteText,
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
+      return {
+        ...prev,
+        [itemId]: {
+          ...existing,
+          note: noteText,
+        },
+      };
+    });
+  };
+
+  // One-Tap Resume from FloatingVoiceBar: resumes from the next unanswered item
+  const handleResumeVoice = () => {
+    const nextIdx = findNextUnansweredIndex(currentIndex, responses);
+    startVoiceAtIndex(nextIdx, { skipIntro: false });
+  };
+
+  const handlePauseVoice = () => {
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    voiceControllerRef.current?.pause();
+  };
+
+  const handleRepeatVoice = () => {
+    const entry = flatItems[currentIndex];
+    if (!entry) return;
+    voiceControllerRef.current?.startItem(entry.item, entry.section, { skipIntro: true });
+  };
+
+  const handleBackFromBar = () => {
+    const wasActive = voiceControllerRef.current?.isActive();
+    const prevIdx = Math.max(0, currentIndex - 1);
+    if (wasActive) {
+      startVoiceAtIndex(prevIdx, { skipIntro: true });
+    } else {
+      handleInterruptToManual();
+      setCurrentIndex(prevIdx);
+    }
+  };
+
+  const handleClearDraftAfterSubmit = () => {
+    try {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const stepOrder = ['consent', 'profile', 'survey', 'review'];
+  const stepIdx = stepOrder.indexOf(screen);
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Top Compact Header */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
+              <Leaf className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-bold leading-tight text-slate-900">
+                {questionsConfig.shortTitle}
+              </p>
+              <p className="text-[11px] text-slate-500">Hybrid Voice &amp; Tap Survey</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1" aria-label="Survey step progress">
+            {stepOrder.map((s, i) => (
+              <span
+                key={s}
+                className={`h-1.5 rounded-full transition-all ${
+                  i === stepIdx
+                    ? 'w-6 bg-emerald-600'
+                    : i < stepIdx
+                      ? 'w-3 bg-emerald-300'
+                      : 'w-3 bg-slate-200'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="mx-auto max-w-xl px-4 py-5">
+        {/* Crash-recovery Resume Prompt */}
+        {savedDraft && screen === 'consent' && (
+          <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-emerald-950">Resume Previous Session?</p>
+                <p className="mt-1 text-xs text-emerald-800">
+                  Found an auto-saved draft ({Object.keys(savedDraft.responses || {}).length}{' '}
+                  parameters rated
+                  {savedDraft.profile?.name ? ` · ${savedDraft.profile.name}` : ''}).
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleResumeDraft}
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Resume Session
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardDraft}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Start Fresh
+              </button>
+            </div>
+          </div>
+        )}
+
+        {screen === 'consent' && (
+          <ConsentScreen
+            speechSupported={speechSupported}
+            researchConsent={researchConsent}
+            audioConsent={audioConsent}
+            onResearchConsentChange={setResearchConsent}
+            onAudioConsentChange={setAudioConsent}
+            onStartHandsFree={() => handleStartFromConsent('voice')}
+            onStartManual={() => handleStartFromConsent('manual')}
+          />
+        )}
+
+        {screen === 'profile' && (
+          <ProfileScreen
+            profile={profile}
+            speechSupported={speechSupported}
+            preferredMode={preferredMode}
+            onChange={handleProfileChange}
+            onBack={() => setScreen('consent')}
+            onContinue={handleProfileContinue}
+          />
+        )}
+
+        {screen === 'survey' && (
+          <>
+            <SurveyScreen
+              questionsConfig={questionsConfig}
+              flatItems={flatItems}
+              currentIndex={currentIndex}
+              responses={responses}
+              additionalComments={additionalComments}
+              voiceState={voiceState}
+              transcript={transcript}
+              voiceNotice={voiceNotice}
+              onInterruptToManual={handleInterruptToManual}
+              onSelectAnswer={handleSelectAnswer}
+              onUpdateNote={handleUpdateNote}
+              onUpdateComments={setAdditionalComments}
+              onPrev={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+              onNext={() => setCurrentIndex((prev) => Math.min(flatItems.length - 1, prev + 1))}
+              onJumpToIndex={(idx) => setCurrentIndex(idx)}
+              onGoToReview={() => {
+                handleInterruptToManual();
+                setScreen('review');
+              }}
+            />
+
+            <FloatingVoiceBar
+              voiceState={voiceState}
+              speechSupported={speechSupported}
+              canGoBack={currentIndex > 0}
+              onResumeVoice={handleResumeVoice}
+              onPauseVoice={handlePauseVoice}
+              onRepeat={handleRepeatVoice}
+              onBack={handleBackFromBar}
+            />
+          </>
+        )}
+
+        {screen === 'review' && (
+          <ReviewSubmitScreen
+            questionsConfig={questionsConfig}
+            flatItems={flatItems}
+            surveyPayload={surveyPayload}
+            sessionAudioRecorder={audioRecorderRef.current}
+            onJumpToItem={(idx) => {
+              setCurrentIndex(idx);
+              setScreen('survey');
+            }}
+            onBackToSurvey={() => setScreen('survey')}
+            onClearDraftAfterSubmit={handleClearDraftAfterSubmit}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

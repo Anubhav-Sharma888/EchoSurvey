@@ -1,0 +1,150 @@
+{
+  "title": "Assessment of Environmental Sustainability Parameters in the EV Manufacturing Industry",
+  "shortTitle": "EV Sustainability FDM Survey",
+  "subtitle": "Environmental Pillar · 50 Candidate Parameters · Fuzzy Delphi Method (FDM)",
+  "version": "1.1.0",
+  "instructions": [
+    "Please assess each parameter according to its relevance to an environmental sustainability assessment of an EV manufacturing industry.",
+    "Consider the parameter's relevance to the defined manufacturing assessment boundary (products, batteries, suppliers, logistics, or wider EV value chain).",
+    "Please evaluate relevance, not the present performance of any particular company. If outside scope, select Not relevant.",
+    "Please answer all 50 items. You may add a brief comment where clarification is required."
+  ],
+  "scaleIntro": "Welcome to the EV Manufacturing Environmental Sustainability expert questionnaire. Please assess each parameter's relevance on a scale from 1 to 5, where 1 is Not relevant, 2 is Slightly relevant, 3 is Moderately relevant, 4 is Highly relevant, and 5 is Extremely relevant. You can also say repeat, back, skip, or pause at any time.",
+  "scales": {
+    "likert_5": [
+      { "value": 1, "label": "Not relevant", "shortLabel": "1" },
+      { "value": 2, "label": "Slightly relevant", "shortLabel": "2" },
+      { "value": 3, "label": "Moderately relevant", "shortLabel": "3" },
+      { "value": 4, "label": "Highly relevant", "shortLabel": "4" },
+      { "value": 5, "label": "Extremely relevant", "shortLabel": "5" }
+    ],
+    "yes_no": [
+      { "value": "yes", "label": "Yes", "shortLabel": "Yes" },
+      { "value": "no", "label": "No", "shortLabel": "No" }
+    ]
+  },
+  "sections": [
+    {
+      "id": "sec_1",
+      "number": 1,
+      "title": "Energy",
+      "description": "Energy consumption, renewable share, intensity, carbon intensity, and waste heat recovery.",
+      "items": [
+        { "id": "ENV01", "number": 1, "text": "Total energy consumption per unit", "type": "likert_5", "required": true },
+        { "id": "ENV02", "number": 2, "text": "Renewable energy share", "type": "likert_5", "required": true },
+        { "id": "ENV03", "number": 3, "text": "Energy intensity", "type": "likert_5", "required": true },
+        { "id": "ENV04", "number": 4, "text": "Carbon intensity of energy sources", "type": "likert_5", "required": true },
+        { "id": "ENV05", "number": 5, "text": "Energy recovery from waste heat", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_2",
+      "number": 2,
+      "title": "Water",
+      "description": "Freshwater withdrawal, water intensity, recycling, wastewater quality, and rainwater harvesting.",
+      "items": [
+        { "id": "ENV06", "number": 6, "text": "Freshwater withdrawal", "type": "likert_5", "required": true },
+        { "id": "ENV07", "number": 7, "text": "Water intensity", "type": "likert_5", "required": true },
+        { "id": "ENV08", "number": 8, "text": "Recycled/reused water", "type": "likert_5", "required": true },
+        { "id": "ENV09", "number": 9, "text": "Wastewater discharge quality", "type": "likert_5", "required": true },
+        { "id": "ENV10", "number": 10, "text": "Rainwater harvesting", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_3",
+      "number": 3,
+      "title": "Waste & Circularity",
+      "description": "Solid waste generation, landfill diversion, hazardous waste compliance, and recycled inputs.",
+      "items": [
+        { "id": "ENV11", "number": 11, "text": "Solid waste generated", "type": "likert_5", "required": true },
+        { "id": "ENV12", "number": 12, "text": "Waste diverted from landfill", "type": "likert_5", "required": true },
+        { "id": "ENV13", "number": 13, "text": "Hazardous waste compliance", "type": "likert_5", "required": true },
+        { "id": "ENV14", "number": 14, "text": "Recycled input materials", "type": "likert_5", "required": true },
+        { "id": "ENV15", "number": 15, "text": "Zero waste to landfill", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_4",
+      "number": 4,
+      "title": "Air & Carbon Emissions",
+      "description": "SOx/NOx emissions, indoor & ambient air quality, product carbon footprint, and reduction targets.",
+      "items": [
+        { "id": "ENV16", "number": 16, "text": "SOx & NOx emissions", "type": "likert_5", "required": true },
+        { "id": "ENV17", "number": 17, "text": "Indoor air quality", "type": "likert_5", "required": true },
+        { "id": "ENV18", "number": 18, "text": "Ambient monitoring", "type": "likert_5", "required": true },
+        { "id": "ENV19", "number": 19, "text": "Carbon footprint per product", "type": "likert_5", "required": true },
+        { "id": "ENV20", "number": 20, "text": "Emission reduction targets", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_5",
+      "number": 5,
+      "title": "Materials & Chemicals",
+      "description": "Raw material intensity, circularity, critical minerals, chemical safety, and regulatory compliance.",
+      "items": [
+        { "id": "ENV21", "number": 21, "text": "Raw material intensity", "type": "likert_5", "required": true },
+        { "id": "ENV22", "number": 22, "text": "Renewable/biodegradable inputs", "type": "likert_5", "required": true },
+        { "id": "ENV23", "number": 23, "text": "Material circularity index (MCI)", "type": "likert_5", "required": true },
+        { "id": "ENV24", "number": 24, "text": "Critical mineral dependency", "type": "likert_5", "required": true },
+        { "id": "ENV25", "number": 25, "text": "Sustainable procurement", "type": "likert_5", "required": true },
+        { "id": "ENV26", "number": 26, "text": "Hazardous chemical inventory", "type": "likert_5", "required": true },
+        { "id": "ENV27", "number": 27, "text": "Substitution with green alternatives", "type": "likert_5", "required": true },
+        { "id": "ENV28", "number": 28, "text": "REACH/ROHS compliance", "type": "likert_5", "required": true },
+        { "id": "ENV29", "number": 29, "text": "Safe storage & disposal", "type": "likert_5", "required": true },
+        { "id": "ENV30", "number": 30, "text": "Spill incidents", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_6",
+      "number": 6,
+      "title": "Land, Biodiversity & Supply Chain",
+      "description": "Land use, biodiversity protection, soil health, supplier compliance, and green logistics.",
+      "items": [
+        { "id": "ENV31", "number": 31, "text": "Land use change", "type": "likert_5", "required": true },
+        { "id": "ENV32", "number": 32, "text": "Proximity to sensitive zones", "type": "likert_5", "required": true },
+        { "id": "ENV33", "number": 33, "text": "Biodiversity protection", "type": "likert_5", "required": true },
+        { "id": "ENV34", "number": 34, "text": "Green belt/tree cover", "type": "likert_5", "required": true },
+        { "id": "ENV35", "number": 35, "text": "Soil contamination", "type": "likert_5", "required": true },
+        { "id": "ENV36", "number": 36, "text": "Supplier environmental compliance", "type": "likert_5", "required": true },
+        { "id": "ENV37", "number": 37, "text": "Local sourcing", "type": "likert_5", "required": true },
+        { "id": "ENV38", "number": 38, "text": "Logistics emissions", "type": "likert_5", "required": true },
+        { "id": "ENV39", "number": 39, "text": "Green packaging", "type": "likert_5", "required": true },
+        { "id": "ENV40", "number": 40, "text": "Reverse logistics", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_7",
+      "number": 7,
+      "title": "Governance, R&D & EV Battery/Grid",
+      "description": "Environmental management systems, R&D, sustainable batteries, charging coverage, and V2G.",
+      "items": [
+        { "id": "ENV41", "number": 41, "text": "EMS Certification (ISO 14001)", "type": "likert_5", "required": true },
+        { "id": "ENV42", "number": 42, "text": "Training hours per employee", "type": "likert_5", "required": true },
+        { "id": "ENV43", "number": 43, "text": "Environmental violations", "type": "likert_5", "required": true },
+        { "id": "ENV44", "number": 44, "text": "Sustainability reporting", "type": "likert_5", "required": true },
+        { "id": "ENV45", "number": 45, "text": "R&D in sustainability", "type": "likert_5", "required": true },
+        { "id": "ENV46", "number": 46, "text": "Low Carbon Battery production", "type": "likert_5", "required": true },
+        { "id": "ENV47", "number": 47, "text": "Sustainable Battery production", "type": "likert_5", "required": true },
+        { "id": "ENV48", "number": 48, "text": "Battery recycle & reuse", "type": "likert_5", "required": true },
+        { "id": "ENV49", "number": 49, "text": "Geographic charging coverage", "type": "likert_5", "required": true },
+        { "id": "ENV50", "number": 50, "text": "Vehicle to Grid (V2G) capability", "type": "likert_5", "required": true }
+      ]
+    },
+    {
+      "id": "sec_comments",
+      "number": 8,
+      "title": "Additional Expert Remarks",
+      "description": "Optional qualitative observations, missing parameters, or recommendations.",
+      "items": [
+        {
+          "id": "additional_comments",
+          "number": 51,
+          "text": "Additional comments / suggested changes (optional)",
+          "type": "short_text",
+          "required": false,
+          "placeholder": "Share any additional comments, suggested changes, or missing parameters..."
+        }
+      ]
+    }
+  ]
+}
