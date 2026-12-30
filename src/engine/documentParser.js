@@ -404,7 +404,7 @@ function buildConfigFromFlatItems({ title, scale, rawItems, hasComments }) {
       `Please evaluate all ${rawItems.length} items using the ${scale.length}-point scale.`,
       'You can answer hands-free by voice or tap any option directly at any time.',
     ],
-    scaleIntro: `Welcome to ${title}. For each item, please rate on a scale from 1 to ${scale.length}, where ${scaleSummary}. You can also say repeat, back, skip, or pause at any time.`,
+    scaleIntro: `Welcome to ${title}. Rate each item from 1 to ${scale.length}, where ${scaleSummary}. After each question, wait for the beep, then speak your rating. I will confirm what I selected. If I record the wrong answer, just say wrong or go back on the next question to change it.`,
     scales: {
       likert_5: scale,
       yes_no: DEFAULT_YES_NO,

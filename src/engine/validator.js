@@ -66,7 +66,10 @@ const NO_PATTERN = /\b(no|nope|negative)\b/gi;
 
 const COMMAND_RULES = [
   { command: 'repeat', pattern: /\b(say\s+again|say\s+that\s+again|repeat(?:\s+(?:that|this|it|question|please))?)\b/i },
-  { command: 'back', pattern: /\b(go\s+back|previous(?:\s+(?:one|question|item))?|back)\b/i },
+  {
+    command: 'back',
+    pattern: /\b(go\s+back|previous(?:\s+(?:one|question|item|response|answer))?|back|wrong(?:\s+(?:response|answer|option|one))?|revert(?:\s+back)?|undo|change\s+(?:previous|last))\b/i,
+  },
   { command: 'skip', pattern: /\b(skip(?:\s+(?:this|it|one|question))?)\b/i },
   { command: 'pause', pattern: /\b(pause|stop)\b/i },
 ];

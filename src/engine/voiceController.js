@@ -10,9 +10,9 @@ export const VOICE_STATES = {
 };
 
 const MAX_CLARIFY_RETRIES = 2;
-const POST_TTS_DELAY_MS = 350;
-const LISTEN_TIMEOUT_MS = 8000;
-const FAST_COMMIT_DEBOUNCE_MS = 150;
+const POST_TTS_DELAY_MS = 200;
+const LISTEN_WINDOW_MS = 12000;
+const FAST_COMMIT_DEBOUNCE_MS = 180;
 
 export function getSpeechRecognitionCtor() {
   if (typeof window === 'undefined') return null;
@@ -37,48 +37,45 @@ function getDefaultLang() {
 }
 
 /**
- * Play a subtle, eyes-free Web Audio cue (no external audio files needed).
- * - 'listen': soft rising two-tone chime when mic opens
- * - 'confirm': crisp soft tick when answer is accepted
+ * Play a clear, unmistakable voicemail-style beep and resolve right when it ends,
+ * so the user knows the exact moment the 12-second microphone window opens.
  */
-function playAudioCue(type = 'listen') {
-  if (typeof window === 'undefined') return;
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return;
+function playVoicemailBeep() {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') {
+      resolve();
+      return;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      resolve();
+      return;
+    }
 
-  try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (type === 'listen') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(740, now + 0.11);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      osc.start(now);
-      osc.stop(now + 0.15);
-    } else {
+    try {
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(880, now);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.07, now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-      osc.start(now);
-      osc.stop(now + 0.11);
-    }
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
-    setTimeout(() => {
-      ctx.close?.().catch?.(() => {});
-    }, 300);
-  } catch {
-    // Ignore autoplay / AudioContext restrictions
-  }
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.23);
+
+      setTimeout(() => {
+        ctx.close?.().catch?.(() => {});
+        resolve();
+      }, 250);
+    } catch {
+      resolve();
+    }
+  });
 }
 
 export class VoiceController {
@@ -425,13 +422,19 @@ export class VoiceController {
 
   _waitAndListen(runId) {
     return new Promise((resolve) => {
-      this._delayTimer = setTimeout(() => {
+      this._delayTimer = setTimeout(async () => {
         this._delayTimer = null;
         if (runId !== this._runId) {
           resolve();
           return;
         }
-        this._beginListening(runId).finally(resolve);
+        // Voicemail-style beep: play crisp beep BEFORE opening the 12-second mic window
+        await playVoicemailBeep();
+        if (runId !== this._runId) {
+          resolve();
+          return;
+        }
+        this._beginListening(runId, { deadline: Date.now() + LISTEN_WINDOW_MS }).finally(resolve);
       }, POST_TTS_DELAY_MS);
     });
   }
@@ -481,7 +484,7 @@ export class VoiceController {
     return firstResult;
   }
 
-  async _beginListening(runId, { allowQuickRetry = true } = {}) {
+  async _beginListening(runId, { deadline = Date.now() + LISTEN_WINDOW_MS } = {}) {
     if (runId !== this._runId) return;
 
     const RecognitionCtor = getSpeechRecognitionCtor();
@@ -491,7 +494,11 @@ export class VoiceController {
     }
 
     this._setState(VOICE_STATES.LISTENING);
-    this.onNotice({ type: 'info', message: 'Listening — speak your rating (1–5) now…' });
+    const secsLeft = Math.max(1, Math.round((deadline - Date.now()) / 1000));
+    this.onNotice({
+      type: 'info',
+      message: `Beep! Speak your rating (1–5) now (${secsLeft}s window)…`,
+    });
 
     // Release any lingering MediaRecorder stream so SpeechRecognition has exclusive mic access
     if (this.audioRecorder && this.audioRecorder.isRecording) {
@@ -505,18 +512,15 @@ export class VoiceController {
     const recognition = new RecognitionCtor();
     this._recognition = recognition;
     recognition.lang = this._lang;
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
-    // Check up to 5 recognition hypotheses to survive accents & background noise
     recognition.maxAlternatives = 5;
 
     let finalTranscript = '';
     let latestInterim = '';
     let latestAlternatives = [];
     let soundDetected = false;
-    let speechDetected = false;
     let settled = false;
-    const startedAt = Date.now();
 
     const stopAndProcess = async () => {
       if (settled || runId !== this._runId) return;
@@ -538,26 +542,22 @@ export class VoiceController {
         }
       }
 
-      // Combine final + interim + all STT alternatives so short single-word answers are NEVER lost
       const candidates = [
         finalTranscript,
         latestInterim,
         ...latestAlternatives,
       ].filter(Boolean);
 
-      // Chrome post-TTS quirk: sometimes recognition closes in <2s right after TTS
-      // before the mic audio session finishes switching. Auto-retry once silently!
-      if (
-        candidates.length === 0 &&
-        allowQuickRetry &&
-        Date.now() - startedAt < 2200
-      ) {
+      // Keep the full 12-second window alive: if Chrome's internal silence detector
+      // ends recognition early with zero speech and >1.5s still remain, silently restart!
+      const remainingMs = deadline - Date.now();
+      if (candidates.length === 0 && remainingMs > 1500) {
         this._delayTimer = setTimeout(() => {
           this._delayTimer = null;
           if (runId === this._runId) {
-            this._beginListening(runId, { allowQuickRetry: false });
+            this._beginListening(runId, { deadline });
           }
-        }, 350);
+        }, 120);
         return;
       }
 
@@ -565,25 +565,21 @@ export class VoiceController {
         this.onNotice({
           type: 'warning',
           message:
-            'No microphone audio detected. Check your active mic input in browser settings or tap an answer.',
+            'No microphone audio detected during the 12s window. Check mic input or tap an answer.',
         });
       }
 
       await this._handleTranscriptCandidates(candidates, runId);
     };
 
-    const resetListenTimeout = () => {
-      if (this._listenTimeoutTimer) clearTimeout(this._listenTimeoutTimer);
-      this._listenTimeoutTimer = setTimeout(() => {
-        stopAndProcess();
-      }, LISTEN_TIMEOUT_MS);
-    };
-
-    resetListenTimeout();
+    const remainingTotal = Math.max(1000, deadline - Date.now());
+    this._listenTimeoutTimer = setTimeout(() => {
+      stopAndProcess();
+    }, remainingTotal);
 
     recognition.onaudiostart = () => {
       if (runId !== this._runId || settled) return;
-      this.onNotice({ type: 'info', message: 'Mic active — speak 1 to 5 now…' });
+      this.onNotice({ type: 'info', message: 'Mic listening — speak 1 to 5 now…' });
     };
 
     recognition.onsoundstart = () => {
@@ -595,13 +591,11 @@ export class VoiceController {
     recognition.onspeechstart = () => {
       if (runId !== this._runId || settled) return;
       soundDetected = true;
-      speechDetected = true;
       this.onNotice({ type: 'info', message: 'Hearing speech…' });
     };
 
     recognition.onresult = (event) => {
       if (runId !== this._runId || settled) return;
-      resetListenTimeout();
 
       let interim = '';
       let finalChunk = '';
@@ -751,7 +745,6 @@ export class VoiceController {
 
     if (result?.status === 'command') {
       const cmd = result.command;
-      playAudioCue('confirm');
       if (cmd === 'pause') {
         this.pause();
         this.onCommand('pause');
@@ -762,13 +755,29 @@ export class VoiceController {
         this.repeatCurrent();
         return;
       }
+      if (cmd === 'back') {
+        this._setState(VOICE_STATES.SPEAKING_QUESTION);
+        await this._speakSequence(['Going back to the previous question.'], runId);
+        if (runId !== this._runId) return;
+      }
       this.onCommand(cmd);
       return;
     }
 
     if (result?.status === 'valid') {
       this._clarifyRetries = 0;
-      playAudioCue('confirm');
+      // Speak concise confirmation readback so user hears exactly what was selected
+      const confirmText =
+        this._currentItem.type === 'short_text'
+          ? 'Comment recorded.'
+          : result.label && String(result.label) !== String(result.value)
+            ? `Selected ${result.value}, ${result.label}.`
+            : `Selected ${result.value}.`;
+      this.onNotice({ type: 'info', message: confirmText });
+      this._setState(VOICE_STATES.SPEAKING_QUESTION);
+      await this._speakSequence([confirmText], runId);
+      if (runId !== this._runId) return;
+
       this.onAnswer({
         item: this._currentItem,
         value: result.value,

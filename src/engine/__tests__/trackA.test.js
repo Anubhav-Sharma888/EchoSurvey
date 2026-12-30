@@ -47,6 +47,15 @@ describe('Track B Stub Contracts', () => {
     const rGluedCorrect = await validateResponse('32', likertQ);
     expect(rGluedCorrect.status).toBe('valid');
     expect(rGluedCorrect.value).toBe(2);
+
+    // Revert-back voice phrases
+    const rWrong = await validateResponse('wrong response', likertQ);
+    expect(rWrong.status).toBe('command');
+    expect(rWrong.command).toBe('back');
+
+    const rPrevWrong = await validateResponse('previous answer was wrong', likertQ);
+    expect(rPrevWrong.status).toBe('command');
+    expect(rPrevWrong.command).toBe('back');
   });
 
   it('generateCheckedPdf returns { blob, base64, filename }', async () => {
