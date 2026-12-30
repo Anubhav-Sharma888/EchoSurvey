@@ -8,9 +8,13 @@ const SUPABASE_PUBLISHABLE_KEY =
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 
-export async function signInWithGoogle() {
+export async function signInWithGoogle(redirectPath = null) {
   const redirectTo =
-    typeof window !== 'undefined' ? window.location.origin : undefined;
+    typeof window !== 'undefined'
+      ? redirectPath
+        ? `${window.location.origin}${redirectPath}`
+        : `${window.location.origin}${window.location.pathname}`
+      : undefined;
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: { redirectTo },
@@ -109,7 +113,7 @@ export async function fetchSurveyResponses(surveyId) {
   const { data, error } = await supabase
     .from('responses')
     .select(
-      'id, survey_id, respondent_name, expert_id, organization, profile, responses, additional_comments, mode_summary, consent, pdf_path, audio_path, submitted_at'
+      'id, survey_id, respondent_user_id, respondent_email, respondent_name, expert_id, organization, profile, responses, additional_comments, mode_summary, consent, pdf_path, audio_path, submitted_at'
     )
     .eq('survey_id', surveyId)
     .order('submitted_at', { ascending: false });
@@ -129,11 +133,16 @@ export async function getSignedFileUrl(path) {
 
 export async function submitResponseToSupabase({
   surveyId,
+  respondentUser,
   surveyPayload,
   pdfBlob,
   audioBlob,
   audioMimeType,
 }) {
+  if (!respondentUser?.id) {
+    throw new Error('Please sign in with your Google or email account before submitting.');
+  }
+
   const submissionId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -171,10 +180,15 @@ export async function submitResponseToSupabase({
   const profile = surveyPayload?.profile || {};
   const { error: insertErr } = await supabase.from('responses').insert({
     survey_id: surveyId,
-    respondent_name: profile.name || '',
+    respondent_user_id: respondentUser.id,
+    respondent_email: respondentUser.email || '',
+    respondent_name: profile.name || respondentUser.user_metadata?.full_name || '',
     expert_id: profile.expertId || '',
     organization: profile.organization || '',
-    profile,
+    profile: {
+      ...profile,
+      verifiedEmail: respondentUser.email || '',
+    },
     responses: surveyPayload?.responses || {},
     additional_comments: surveyPayload?.additionalComments || '',
     mode_summary: surveyPayload?.modeSummary || {},
@@ -201,6 +215,7 @@ export function buildResponsesCsv(responsesList, questionsConfig) {
 
   const headers = [
     'Submitted_At',
+    'Verified_Email',
     'Expert_ID',
     'Name',
     'Designation',
@@ -229,6 +244,7 @@ export function buildResponsesCsv(responsesList, questionsConfig) {
     const m = row.mode_summary || {};
     const values = [
       row.submitted_at || '',
+      row.respondent_email || p.verifiedEmail || '',
       row.expert_id || p.expertId || '',
       row.respondent_name || p.name || '',
       p.designation || '',

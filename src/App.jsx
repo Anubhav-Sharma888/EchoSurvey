@@ -14,6 +14,8 @@ import FloatingVoiceBar from './components/FloatingVoiceBar.jsx';
 import ReviewSubmitScreen from './components/ReviewSubmitScreen.jsx';
 import ImportSurveyModal from './components/ImportSurveyModal.jsx';
 import CreatorDashboardModal from './components/CreatorDashboardModal.jsx';
+import HomeWorkspace from './components/HomeWorkspace.jsx';
+import RespondentAuthGate from './components/RespondentAuthGate.jsx';
 import { supabase, fetchSurveyBySlug } from './services/supabaseClient.js';
 
 function getSlugFromLocation() {
@@ -99,7 +101,8 @@ export default function App() {
 
   const [savedDraft, setSavedDraft] = useState(() => loadSavedDraft());
 
-  const [screen, setScreen] = useState('consent'); // 'consent' | 'profile' | 'survey' | 'review'
+  // On / start on clean HomeWorkspace; on /s/<slug> go straight to consent (after respondent sign-in gate)
+  const [screen, setScreen] = useState(() => (getSlugFromLocation() ? 'consent' : 'home')); // 'home' | 'consent' | 'profile' | 'survey' | 'review'
   const [preferredMode, setPreferredMode] = useState('manual'); // 'voice' | 'manual'
 
   const [researchConsent, setResearchConsent] = useState(false);
@@ -319,17 +322,22 @@ export default function App() {
     };
   }, [startVoiceAtIndex]);
 
-  // Subscribe to Supabase Auth session for Creator Studio
+  // Subscribe to Supabase Auth session for both Creator Studio and Verified Respondents
   useEffect(() => {
     let active = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (active) setAuthUser(data?.session?.user || null);
-    });
+    const applyUser = (u) => {
+      if (!active) return;
+      setAuthUser(u || null);
+      if (u?.user_metadata?.full_name) {
+        setProfile((prev) =>
+          prev.name?.trim() ? prev : { ...prev, name: u.user_metadata.full_name }
+        );
+      }
+    };
+    supabase.auth.getSession().then(({ data }) => applyUser(data?.session?.user));
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (active) setAuthUser(session?.user || null);
-    });
+    } = supabase.auth.onAuthStateChange((_event, session) => applyUser(session?.user));
     return () => {
       active = false;
       subscription?.unsubscribe();
@@ -391,6 +399,12 @@ export default function App() {
       window.localStorage.removeItem(DRAFT_STORAGE_KEY);
     } catch {
       // ignore
+    }
+    // If creator is signed in on Home, open Creator Studio immediately so they can publish & share link
+    if (authUser && screen === 'home') {
+      setCreatorModalOpen(true);
+    } else {
+      setScreen('consent');
     }
   };
 
@@ -551,17 +565,30 @@ export default function App() {
       {/* Top Compact Header */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!remoteSurvey) {
+                handleInterruptToManual();
+                setScreen('home');
+              }
+            }}
+            className="flex items-center gap-2 text-left"
+          >
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
               <Leaf className="h-4 w-4" />
             </div>
             <div>
               <p className="text-sm font-bold leading-tight text-slate-900">
-                {questionsConfig.shortTitle}
+                {screen === 'home' ? 'EchoSurvey' : questionsConfig.shortTitle}
               </p>
-              <p className="text-[11px] text-slate-500">Hybrid Voice &amp; Tap Survey</p>
+              <p className="text-[11px] text-slate-500">
+                {remoteSurvey && authUser?.email
+                  ? `Verified: ${authUser.email}`
+                  : 'Hybrid Voice & Tap Survey'}
+              </p>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2">
             {!remoteSurvey && (
@@ -610,6 +637,18 @@ export default function App() {
               Go to EchoSurvey Home
             </a>
           </div>
+        ) : remoteSurvey && !authUser ? (
+          <RespondentAuthGate survey={remoteSurvey} />
+        ) : screen === 'home' && !remoteSurvey ? (
+          <HomeWorkspace
+            user={authUser}
+            onOpenImportModal={() => setImportModalOpen(true)}
+            onOpenCreatorStudio={() => setCreatorModalOpen(true)}
+            onStartSampleTemplate={() => setScreen('consent')}
+            onOpenSlugLink={(slug) => {
+              window.location.href = `/s/${slug}`;
+            }}
+          />
         ) : (
           <>
         {/* Crash-recovery Resume Prompt */}
@@ -720,6 +759,7 @@ export default function App() {
             flatItems={flatItems}
             surveyPayload={surveyPayload}
             remoteSurvey={remoteSurvey}
+            respondentUser={authUser}
             sessionAudioRecorder={audioRecorderRef.current}
             onJumpToItem={(idx) => {
               setCurrentIndex(idx);

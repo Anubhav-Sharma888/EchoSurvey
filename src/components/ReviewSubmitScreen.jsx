@@ -25,6 +25,7 @@ export default function ReviewSubmitScreen({
   flatItems,
   surveyPayload,
   remoteSurvey = null,
+  respondentUser = null,
   sessionAudioRecorder,
   onJumpToItem,
   onBackToSurvey,
@@ -123,6 +124,7 @@ export default function ReviewSubmitScreen({
       if (remoteSurvey?.id) {
         res = await submitResponseToSupabase({
           surveyId: remoteSurvey.id,
+          respondentUser,
           surveyPayload: finalPayload,
           pdfBlob: pdfResult.blob,
           audioBlob: audioResult?.blob || null,

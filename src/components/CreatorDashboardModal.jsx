@@ -367,6 +367,9 @@ export default function CreatorDashboardModal({
                             <span className="font-normal text-slate-500">({r.expert_id})</span>
                           ) : null}
                         </p>
+                        {r.respondent_email && (
+                          <p className="font-medium text-emerald-700">{r.respondent_email}</p>
+                        )}
                         <p className="text-slate-500">
                           {r.organization || 'No org'} ·{' '}
                           {new Date(r.submitted_at).toLocaleString()}
