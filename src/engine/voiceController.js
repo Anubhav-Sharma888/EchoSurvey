@@ -334,7 +334,11 @@ export class VoiceController {
 
     if (this.audioConsent && this.audioRecorder) {
       try {
-        this.audioRecorder.start();
+        if (this.audioRecorder.isPaused) {
+          this.audioRecorder.resume();
+        } else if (!this.audioRecorder.isRecording) {
+          this.audioRecorder.start();
+        }
       } catch {
         // ignore audio recorder errors so survey continues
       }
