@@ -9,7 +9,7 @@
     "Please evaluate relevance, not the present performance of any particular company. If outside scope, select Not relevant.",
     "Please answer all 50 items. You may add a brief comment where clarification is required."
   ],
-  "scaleIntro": "Welcome to the EV Manufacturing Environmental Sustainability expert questionnaire. Rate each parameter from 1 to 5, where 1 is Not relevant, 2 is Slightly relevant, 3 is Moderately relevant, 4 is Highly relevant, and 5 is Extremely relevant. After each question, wait for the beep, then speak your rating. I will confirm what I selected. If I ever record the wrong answer, just say wrong or go back on the next question to change it.",
+  "scaleIntro": "Welcome to the EV Manufacturing Environmental Sustainability expert questionnaire. For each parameter, please answer using one of these options: Not relevant, Slightly relevant, Moderately relevant, Highly relevant, or Extremely relevant. After each question, wait for the beep and speak your answer. I will confirm what I selected. If I ever record the wrong answer, just say wrong or go back on the next question to change it.",
   "scales": {
     "likert_5": [
       { "value": 1, "label": "Not relevant", "shortLabel": "1" },

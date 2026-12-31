@@ -23,7 +23,7 @@ import {
   publishSurvey,
   fetchCreatorSurveys,
   fetchSurveyResponses,
-  getSignedFileUrl,
+  downloadStorageFile,
   toggleSurveyActive,
   buildResponsesCsv,
 } from '../services/supabaseClient.js';
@@ -160,13 +160,26 @@ export default function CreatorDashboardModal({
     }
   };
 
-  const handleDownloadSigned = async (path) => {
+  const handleDownloadFile = async (path, respondentName, kind = 'pdf') => {
     if (!path) return;
+    setError('');
     try {
-      const url = await getSignedFileUrl(path);
-      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      const blob = await downloadStorageFile(path);
+      if (!blob) throw new Error('File could not be retrieved.');
+      const safeName = (respondentName || 'respondent')
+        .replace(/[^a-z0-9]+/gi, '_')
+        .toLowerCase();
+      const ext =
+        kind === 'pdf'
+          ? 'pdf'
+          : path.endsWith('.m4a') || blob.type?.includes('mp4')
+            ? 'm4a'
+            : 'webm';
+      const typedBlob =
+        kind === 'pdf' ? new Blob([blob], { type: 'application/pdf' }) : blob;
+      downloadBlobLocally(typedBlob, `${safeName}_${kind}.${ext}`);
     } catch (err) {
-      setError(err?.message || 'Failed to generate download link.');
+      setError(err?.message || 'Failed to download file.');
     }
   };
 
@@ -384,7 +397,7 @@ export default function CreatorDashboardModal({
                         {r.pdf_path && (
                           <button
                             type="button"
-                            onClick={() => handleDownloadSigned(r.pdf_path)}
+                            onClick={() => handleDownloadFile(r.pdf_path, r.respondent_name, 'pdf')}
                             className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <FileText className="h-3.5 w-3.5 text-emerald-600" />
@@ -394,7 +407,7 @@ export default function CreatorDashboardModal({
                         {r.audio_path && (
                           <button
                             type="button"
-                            onClick={() => handleDownloadSigned(r.audio_path)}
+                            onClick={() => handleDownloadFile(r.audio_path, r.respondent_name, 'audio')}
                             className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Headphones className="h-3.5 w-3.5 text-emerald-600" />

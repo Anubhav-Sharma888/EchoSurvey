@@ -93,6 +93,12 @@ export function downloadBlobLocally(blob, filename = 'survey-response.pdf') {
     link.click();
   } finally {
     document.body.removeChild(link);
-    URL.revokeObjectURL(objectUrl);
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // ignore
+      }
+    }, 10000);
   }
 }

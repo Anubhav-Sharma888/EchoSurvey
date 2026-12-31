@@ -157,6 +157,7 @@ export class VoiceController {
     this._wakeLock = null;
     this._introSpoken = false;
     this._announcedSections = new Set();
+    this._lastAnnouncedPattern = null;
     this._clarifyRetries = 0;
     this._currentItem = null;
     this._currentSection = null;
@@ -362,11 +363,23 @@ export class VoiceController {
     if (!skipIntro && !this._introSpoken && this.questionsConfig?.scaleIntro) {
       utterances.push(this.questionsConfig.scaleIntro);
       this._introSpoken = true;
+      // Intro already explained the initial likert_5 scale options
+      this._lastAnnouncedPattern = item.type === 'likert_5' ? this._getPatternKey(item) : null;
     }
 
     if (section && !this._announcedSections.has(section.id)) {
       utterances.push(`Section ${section.number}: ${section.title}.`);
       this._announcedSections.add(section.id);
+    }
+
+    // Only announce the answer pattern when it first appears or CHANGES from the previous question
+    const patternKey = this._getPatternKey(item);
+    if (patternKey !== this._lastAnnouncedPattern) {
+      const patternAnnouncement = this._buildPatternAnnouncement(item);
+      if (patternAnnouncement) {
+        utterances.push(patternAnnouncement);
+      }
+      this._lastAnnouncedPattern = patternKey;
     }
 
     utterances.push(this._buildItemPrompt(item));
@@ -410,14 +423,32 @@ export class VoiceController {
     await this._beginListening(runId, { deadline: Date.now() + LISTEN_WINDOW_MS });
   }
 
-  _buildItemPrompt(item) {
+  _getPatternKey(item) {
+    const scale = this.questionsConfig?.scales?.[item.type] || [];
+    const labels = scale.map((s) => s.label).join('|');
+    return `${item.type}:${labels}`;
+  }
+
+  _buildPatternAnnouncement(item) {
     if (item.type === 'likert_5') {
-      return `Item ${item.number}: ${item.text}. Rate 1 to 5.`;
+      const scale = this.questionsConfig?.scales?.likert_5 || [];
+      const labels = scale.map((s) => s.label).filter(Boolean);
+      if (labels.length > 0) {
+        const last = labels[labels.length - 1];
+        const rest = labels.slice(0, -1).join(', ');
+        return `Please answer using: ${rest}, or ${last}.`;
+      }
+      return '';
     }
     if (item.type === 'yes_no') {
-      return `Item ${item.number}: ${item.text}. Please say yes or no.`;
+      return 'For the following question, please answer Yes or No.';
     }
-    return `Item ${item.number}: ${item.text}. Please speak your response, or say skip.`;
+    return 'For the following question, please speak your comment, or say skip.';
+  }
+
+  _buildItemPrompt(item) {
+    // Concise question readback — never repeats the scale after every question
+    return `Item ${item.number}: ${item.text}.`;
   }
 
   _speakSequence(texts, runId) {
@@ -519,7 +550,7 @@ export class VoiceController {
     this._setState(VOICE_STATES.LISTENING);
     this.onNotice({
       type: 'info',
-      message: 'Beep! Speak your rating (1–5) now…',
+      message: 'Beep! Speak your answer now…',
     });
 
     let stream = null;
@@ -1062,8 +1093,8 @@ export class VoiceController {
       const confirmText =
         this._currentItem.type === 'short_text'
           ? 'Comment recorded.'
-          : result.label && String(result.label) !== String(result.value)
-            ? `Selected ${result.value}, ${result.label}.`
+          : result.label
+            ? `Selected ${result.label}.`
             : `Selected ${result.value}.`;
       this.onNotice({ type: 'info', message: confirmText });
       this._setState(VOICE_STATES.SPEAKING_QUESTION);

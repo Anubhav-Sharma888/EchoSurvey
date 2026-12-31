@@ -392,7 +392,7 @@ function buildConfigFromFlatItems({ title, scale, rawItems, hasComments }) {
     });
   }
 
-  const scaleSummary = scale.map((s) => `${s.value} is ${s.label}`).join(', ');
+  const scaleSummary = scale.map((s) => s.label).join(', ');
   const shortTitle = title.length > 34 ? `${title.slice(0, 31).trim()}…` : title;
 
   return {
@@ -401,10 +401,10 @@ function buildConfigFromFlatItems({ title, scale, rawItems, hasComments }) {
     subtitle: `Imported Questionnaire · ${rawItems.length} Items`,
     version: '1.0.0-imported',
     instructions: [
-      `Please evaluate all ${rawItems.length} items using the ${scale.length}-point scale.`,
+      `Please evaluate all ${rawItems.length} items using the provided options (${scaleSummary}).`,
       'You can answer hands-free by voice or tap any option directly at any time.',
     ],
-    scaleIntro: `Welcome to ${title}. Rate each item from 1 to ${scale.length}, where ${scaleSummary}. After each question, wait for the beep, then speak your rating. I will confirm what I selected. If I record the wrong answer, just say wrong or go back on the next question to change it.`,
+    scaleIntro: `Welcome to ${title}. For each item, please answer using one of these options: ${scaleSummary}. After each question, wait for the beep and speak your answer. I will confirm what I selected. If I record the wrong answer, just say wrong or go back on the next question to change it.`,
     scales: {
       likert_5: scale,
       yes_no: DEFAULT_YES_NO,

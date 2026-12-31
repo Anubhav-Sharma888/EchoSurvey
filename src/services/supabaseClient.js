@@ -131,6 +131,15 @@ export async function getSignedFileUrl(path) {
   return data?.signedUrl || '';
 }
 
+export async function downloadStorageFile(path) {
+  if (!path) return null;
+  const { data, error } = await supabase.storage
+    .from('echosurvey-files')
+    .download(path);
+  if (error) throw error;
+  return data;
+}
+
 export async function submitResponseToSupabase({
   surveyId,
   respondentUser,
@@ -253,7 +262,7 @@ export function buildResponsesCsv(responsesList, questionsConfig) {
       p.experienceYears || '',
       m.voiceCount ?? 0,
       m.manualCount ?? 0,
-      ...itemIds.map((id) => (r[id]?.value ?? '')),
+      ...itemIds.map((id) => (r[id]?.label || r[id]?.value || '')),
       row.additional_comments || '',
     ];
     rows.push(values.map(escapeCsv).join(','));
