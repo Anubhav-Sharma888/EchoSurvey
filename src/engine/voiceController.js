@@ -543,8 +543,8 @@ export class VoiceController {
   }
 
   _buildItemPrompt(item) {
-    // Concise question readback — never repeats the scale after every question
-    return `Item ${item.number}: ${item.text}.`;
+    // Concise question readback ending with the ready cue immediately before the 100ms guard + beep
+    return `Item ${item.number}: ${item.text}. Record your response.`;
   }
 
   _speakSequence(texts, genId) {

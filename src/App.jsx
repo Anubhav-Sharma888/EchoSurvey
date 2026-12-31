@@ -5,6 +5,7 @@ import {
   VoiceController,
   VOICE_STATES,
   isSpeechRecognitionSupported,
+  warmUpAudioContext,
 } from './engine/voiceController.js';
 import { AudioProofRecorder } from './engine/audioRecorder.js';
 import ConsentScreen from './components/ConsentScreen.jsx';
@@ -464,6 +465,8 @@ export default function App() {
     setCurrentIndex(startIdx);
     setScreen('survey');
     if (preferredMode === 'voice' && speechSupported) {
+      // Unlock singleton AudioContext synchronously inside the user-gesture click stack
+      warmUpAudioContext();
       // Start hands-free voice loop after screen mounts
       setTimeout(() => {
         startVoiceAtIndex(startIdx, { skipIntro: false });
@@ -519,6 +522,7 @@ export default function App() {
 
   // One-Tap Resume from FloatingVoiceBar: resumes from the next unanswered item
   const handleResumeVoice = () => {
+    warmUpAudioContext();
     const nextIdx = findNextUnansweredIndex(currentIndex, responses);
     startVoiceAtIndex(nextIdx, { skipIntro: false });
   };
