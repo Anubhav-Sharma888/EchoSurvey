@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Lock,
   AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import {
   signInWithGoogle,
@@ -25,6 +26,7 @@ import {
   fetchSurveyResponses,
   downloadStorageFile,
   toggleSurveyActive,
+  deleteSurvey,
   buildResponsesCsv,
 } from '../services/supabaseClient.js';
 import { downloadBlobLocally } from '../services/submitter.js';
@@ -54,6 +56,9 @@ export default function CreatorDashboardModal({
   const [selectedSurvey, setSelectedSurvey] = useState(null);
   const [responses, setResponses] = useState([]);
   const [loadingResponses, setLoadingResponses] = useState(false);
+
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
 
   // Accessible modal lifecycle: body scroll lock, Escape-to-close, focus trap, focus return
   useEffect(() => {
@@ -248,6 +253,25 @@ export default function CreatorDashboardModal({
       );
     } catch (err) {
       setError(err?.message || 'Could not update survey status.');
+    }
+  };
+
+  const handleConfirmDeleteSurvey = async (survey) => {
+    if (deletingId) return;
+    setDeletingId(survey.id);
+    setError('');
+    try {
+      await deleteSurvey(survey.id);
+      setSurveys((prev) => prev.filter((s) => s.id !== survey.id));
+      if (selectedSurvey?.id === survey.id) {
+        setSelectedSurvey(null);
+        setResponses([]);
+      }
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setError(err?.message || 'Failed to delete survey.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -687,9 +711,74 @@ export default function CreatorDashboardModal({
                             className="inline-flex min-h-[48px] sm:min-h-[40px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-[8px] border border-light-primary bg-light-primary px-3.5 font-label text-xs font-semibold text-light-on-primary hover:bg-light-on-primary-container"
                           >
                             <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>View Responses</span>
+                            <span>
+                              View Responses
+                              {typeof s.responseCount === 'number' ? ` (${s.responseCount})` : ''}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={Boolean(deletingId)}
+                            onClick={() => {
+                              setError('');
+                              setConfirmDeleteId(confirmDeleteId === s.id ? null : s.id);
+                            }}
+                            aria-label={`Delete survey ${s.title}`}
+                            className="inline-flex min-h-[48px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-3 font-label text-xs font-semibold text-light-on-error-container hover:border-light-on-error-container hover:bg-light-error-container disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Delete</span>
                           </button>
                         </div>
+
+                        {/* 2-Step Destructive Confirmation (Tactile Swiss AAA error tokens) */}
+                        {confirmDeleteId === s.id && (
+                          <div
+                            role="alert"
+                            className="mt-3 rounded-[8px] border border-light-on-error-container/25 bg-light-error-container p-3.5 text-light-on-error-container"
+                          >
+                            <p className="font-title text-xs font-semibold">
+                              Permanently delete this survey?
+                            </p>
+                            <p className="mt-1 font-body text-xs">
+                              This will permanently remove{' '}
+                              <strong className="font-mono-tabular">
+                                {s.responseCount ?? 0}
+                              </strong>{' '}
+                              submitted response{(s.responseCount ?? 0) === 1 ? '' : 's'} and all
+                              associated PDF &amp; audio files from storage. This cannot be undone.
+                            </p>
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={deletingId === s.id}
+                                onClick={() => handleConfirmDeleteSurvey(s)}
+                                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-light-on-secondary-container bg-light-on-secondary-container px-4 font-label text-xs font-semibold text-light-on-secondary hover:opacity-95 disabled:bg-light-disabled-bg disabled:border-light-outline disabled:text-light-on-disabled"
+                              >
+                                {deletingId === s.id ? (
+                                  <>
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    <span>Deleting…</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Confirm Permanent Delete</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingId === s.id}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="inline-flex min-h-[48px] items-center justify-center rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-4 font-label text-xs font-semibold text-light-on-surface hover:border-light-primary disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

@@ -89,12 +89,71 @@ export async function fetchSurveyBySlug(slug) {
 export async function fetchCreatorSurveys(creatorId) {
   const { data, error } = await supabase
     .from('surveys')
-    .select('id, slug, title, is_active, created_at, questions_config')
+    .select('id, slug, title, is_active, created_at, questions_config, responses(count)')
     .eq('creator_id', creatorId)
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return data || [];
+  return (data || []).map((row) => ({
+    ...row,
+    responseCount: Array.isArray(row.responses)
+      ? (row.responses[0]?.count ?? 0)
+      : (row.responses?.count ?? 0),
+  }));
+}
+
+export async function deleteSurvey(surveyId, client = supabase) {
+  if (!surveyId) {
+    throw new Error('Survey ID is required to delete a survey.');
+  }
+
+  // 1. Fetch associated storage paths from responses
+  const { data: responseRows, error: fetchErr } = await client
+    .from('responses')
+    .select('pdf_path, audio_path')
+    .eq('survey_id', surveyId);
+
+  if (fetchErr) throw fetchErr;
+
+  const storagePaths = [];
+  for (const row of responseRows || []) {
+    if (row?.pdf_path) storagePaths.push(row.pdf_path);
+    if (row?.audio_path) storagePaths.push(row.audio_path);
+  }
+
+  // 2. Batch-remove storage objects in chunks of 100
+  const CHUNK_SIZE = 100;
+  for (let i = 0; i < storagePaths.length; i += CHUNK_SIZE) {
+    const chunk = storagePaths.slice(i, i + CHUNK_SIZE);
+    const { error: storageErr } = await client.storage
+      .from('echosurvey-files')
+      .remove(chunk);
+    if (storageErr) throw storageErr;
+  }
+
+  // 3. Delete dependent responses explicitly (safe even if ON DELETE CASCADE is absent)
+  const { error: respDelErr } = await client
+    .from('responses')
+    .delete()
+    .eq('survey_id', surveyId);
+  if (respDelErr) throw respDelErr;
+
+  // 4. Delete the survey and verify at least 1 row was removed (detects missing RLS DELETE policy)
+  const { data: deleted, error: surveyDelErr } = await client
+    .from('surveys')
+    .delete()
+    .eq('id', surveyId)
+    .select('id');
+
+  if (surveyDelErr) throw surveyDelErr;
+
+  if (!Array.isArray(deleted) || deleted.length === 0) {
+    throw new Error(
+      'Survey could not be deleted (0 rows affected). Verify the Supabase RLS DELETE policy on public.surveys allows creator_id = auth.uid().'
+    );
+  }
+
+  return { deletedId: deleted[0].id, removedFiles: storagePaths.length };
 }
 
 export async function toggleSurveyActive(surveyId, nextActive) {

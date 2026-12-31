@@ -10,9 +10,10 @@ export const VOICE_STATES = {
 };
 
 const MAX_CLARIFY_RETRIES = 2;
-const POST_TTS_DELAY_MS = 200;
+const POST_TTS_REVERB_GUARD_MS = 100;
 const LISTEN_WINDOW_MS = 12000;
 const FAST_COMMIT_DEBOUNCE_MS = 180;
+const AUDIO_START_FALLBACK_MS = 400;
 
 const DEFAULT_GEMINI_AUDIO_URL =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL
@@ -77,44 +78,79 @@ async function blobToBase64(blob) {
   return '';
 }
 
+// Singleton Web Audio API context reused across the session (never re-instantiated per question)
+let _sharedAudioCtx = null;
+
+function getSharedAudioContext() {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!_sharedAudioCtx || _sharedAudioCtx.state === 'closed') {
+    _sharedAudioCtx = new AudioCtx();
+  }
+  return _sharedAudioCtx;
+}
+
 /**
- * Crisp 220ms voicemail-style beep (880 Hz) that resolves right when it ends,
- * signaling the exact instant the microphone opens.
+ * Resume the singleton AudioContext synchronously inside a user gesture so
+ * subsequent post-TTS beeps are never blocked by browser autoplay policies.
  */
-function playVoicemailBeep() {
+export function warmUpAudioContext() {
+  try {
+    const ctx = getSharedAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume?.().catch?.(() => {});
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Singleton Web Audio API Ready Beep:
+ * - Reuses a single AudioContext (resumed on user gesture)
+ * - 880 Hz sine tone, 120ms duration, 10ms fade-in and 10ms fade-out gain envelope
+ * - Resolves cleanly when the 120ms beep completes
+ */
+export function playReadyBeep() {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined') {
-      resolve();
-      return;
-    }
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) {
+    const ctx = getSharedAudioContext();
+    if (!ctx) {
       resolve();
       return;
     }
 
-    try {
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, now);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    const triggerTone = () => {
+      try {
+        const now = ctx.currentTime;
+        const durationSec = 0.12; // 120ms
+        const fadeSec = 0.01; // 10ms fade-in / fade-out
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.23);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, now);
 
-      setTimeout(() => {
-        ctx.close?.().catch?.(() => {});
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.14, now + fadeSec);
+        gain.gain.setValueAtTime(0.14, now + durationSec - fadeSec);
+        gain.gain.linearRampToValueAtTime(0.0001, now + durationSec);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + durationSec + 0.005);
+
+        setTimeout(resolve, 125);
+      } catch {
         resolve();
-      }, 250);
-    } catch {
-      resolve();
+      }
+    };
+
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(triggerTone).catch(triggerTone);
+    } else {
+      triggerTone();
     }
   });
 }
@@ -126,6 +162,7 @@ export class VoiceController {
     audioConsent = false,
     aiFallbackUrl = null,
     geminiAudioUrl = DEFAULT_GEMINI_AUDIO_URL,
+    beepFn = playReadyBeep,
     lang = getDefaultLang(),
     onStateChange = () => {},
     onTranscript = () => {},
@@ -139,6 +176,7 @@ export class VoiceController {
     this.audioConsent = audioConsent;
     this.aiFallbackUrl = aiFallbackUrl;
     this.geminiAudioUrl = geminiAudioUrl;
+    this._beepFn = beepFn;
 
     this.onStateChange = onStateChange;
     this.onTranscript = onTranscript;
@@ -148,12 +186,14 @@ export class VoiceController {
     this.onComplete = onComplete;
 
     this.state = VOICE_STATES.MANUAL_IDLE;
-    this._runId = 0;
+    this._sessionGenId = 0;
     this._recognition = null;
     this._activeVadStop = null;
+    this._sessionMicStream = null;
     this._delayTimer = null;
     this._listenTimeoutTimer = null;
     this._commitDebounceTimer = null;
+    this._audioStartFallbackTimer = null;
     this._wakeLock = null;
     this._introSpoken = false;
     this._announcedSections = new Set();
@@ -245,6 +285,49 @@ export class VoiceController {
       clearTimeout(this._commitDebounceTimer);
       this._commitDebounceTimer = null;
     }
+    if (this._audioStartFallbackTimer) {
+      clearTimeout(this._audioStartFallbackTimer);
+      this._audioStartFallbackTimer = null;
+    }
+  }
+
+  _hasLiveSessionMicStream() {
+    if (!this._sessionMicStream) return false;
+    const tracks = this._sessionMicStream.getAudioTracks?.() || [];
+    return tracks.some((t) => t.readyState === 'live');
+  }
+
+  async _ensureSessionMicStream(genId) {
+    if (this._hasLiveSessionMicStream()) {
+      return this._sessionMicStream;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      return null;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    if (genId !== this._sessionGenId) {
+      stream.getTracks().forEach((t) => t.stop());
+      return null;
+    }
+    this._sessionMicStream = stream;
+    return stream;
+  }
+
+  _releaseSessionMicStream() {
+    if (!this._sessionMicStream) return;
+    const stream = this._sessionMicStream;
+    this._sessionMicStream = null;
+    try {
+      stream.getTracks().forEach((t) => t.stop());
+    } catch {
+      // ignore
+    }
   }
 
   _abortRecognition() {
@@ -288,10 +371,11 @@ export class VoiceController {
    * releases wake lock, and sets state to MANUAL_IDLE.
    */
   interruptToManual() {
-    this._runId += 1;
+    this._sessionGenId += 1;
     this._clearTimers();
     this._cancelSpeech();
     this._abortRecognition();
+    this._releaseSessionMicStream();
     if (this.audioRecorder) {
       try {
         this.audioRecorder.pause();
@@ -305,10 +389,11 @@ export class VoiceController {
   }
 
   pause() {
-    this._runId += 1;
+    this._sessionGenId += 1;
     this._clearTimers();
     this._cancelSpeech();
     this._abortRecognition();
+    this._releaseSessionMicStream();
     if (this.audioRecorder) {
       try {
         this.audioRecorder.pause();
@@ -343,7 +428,8 @@ export class VoiceController {
       return;
     }
 
-    const runId = ++this._runId;
+    warmUpAudioContext();
+    const genId = ++this._sessionGenId;
     this._clearTimers();
     this._cancelSpeech();
     this._abortRecognition();
@@ -352,8 +438,13 @@ export class VoiceController {
     this._currentSection = section;
     this._clarifyRetries = 0;
 
+    // Pre-warm reusable MediaStream during TTS so MediaRecorder launches in <20ms post-beep
+    if (this._geminiAvailable && isMediaRecorderSupported() && !this._hasLiveSessionMicStream()) {
+      this._ensureSessionMicStream(genId).catch(() => {});
+    }
+
     await this._acquireWakeLock();
-    if (runId !== this._runId) return;
+    if (genId !== this._sessionGenId) return;
 
     this._setState(VOICE_STATES.SPEAKING_QUESTION);
     this.onTranscript({ interim: '', final: '' });
@@ -384,10 +475,10 @@ export class VoiceController {
 
     utterances.push(this._buildItemPrompt(item));
 
-    const spokeOk = await this._speakSequence(utterances, runId);
-    if (!spokeOk || runId !== this._runId) return;
+    const spokeOk = await this._speakSequence(utterances, genId);
+    if (!spokeOk || genId !== this._sessionGenId) return;
 
-    await this._waitAndListen(runId);
+    await this._waitAndListen(genId);
   }
 
   repeatCurrent() {
@@ -396,7 +487,7 @@ export class VoiceController {
   }
 
   /**
-   * Direct Tap & Speak: plays beep and immediately opens the mic (no TTS before it).
+   * Direct Tap & Speak: plays ready beep and immediately opens the mic (no TTS before it).
    */
   async listenNow(item, section) {
     if (!item) return;
@@ -408,7 +499,8 @@ export class VoiceController {
       return;
     }
 
-    const runId = ++this._runId;
+    warmUpAudioContext();
+    const genId = ++this._sessionGenId;
     this._clearTimers();
     this._cancelSpeech();
     this._abortRecognition();
@@ -417,10 +509,14 @@ export class VoiceController {
     this._currentSection = section;
     this._clarifyRetries = 0;
 
+    if (this._geminiAvailable && isMediaRecorderSupported() && !this._hasLiveSessionMicStream()) {
+      this._ensureSessionMicStream(genId).catch(() => {});
+    }
+
     this.onTranscript({ interim: '', final: '' });
-    await playVoicemailBeep();
-    if (runId !== this._runId) return;
-    await this._beginListening(runId, { deadline: Date.now() + LISTEN_WINDOW_MS });
+    await this._beepFn();
+    if (genId !== this._sessionGenId) return;
+    await this._beginListening(genId, { deadline: Date.now() + LISTEN_WINDOW_MS });
   }
 
   _getPatternKey(item) {
@@ -451,7 +547,7 @@ export class VoiceController {
     return `Item ${item.number}: ${item.text}.`;
   }
 
-  _speakSequence(texts, runId) {
+  _speakSequence(texts, genId) {
     return new Promise((resolve) => {
       if (!isSpeechSynthesisSupported() || texts.length === 0) {
         resolve(true);
@@ -460,7 +556,7 @@ export class VoiceController {
 
       let idx = 0;
       const speakNext = () => {
-        if (runId !== this._runId) {
+        if (genId !== this._sessionGenId) {
           resolve(false);
           return;
         }
@@ -482,7 +578,7 @@ export class VoiceController {
         };
         utterance.onerror = () => {
           this._currentUtterance = null;
-          if (runId !== this._runId) {
+          if (genId !== this._sessionGenId) {
             resolve(false);
             return;
           }
@@ -501,26 +597,27 @@ export class VoiceController {
     });
   }
 
-  _waitAndListen(runId) {
+  _waitAndListen(genId) {
     return new Promise((resolve) => {
+      // 100ms reverb guard after speechSynthesis.onend -> ready beep -> capture live
       this._delayTimer = setTimeout(async () => {
         this._delayTimer = null;
-        if (runId !== this._runId) {
+        if (genId !== this._sessionGenId) {
           resolve();
           return;
         }
-        await playVoicemailBeep();
-        if (runId !== this._runId) {
+        await this._beepFn();
+        if (genId !== this._sessionGenId) {
           resolve();
           return;
         }
-        this._beginListening(runId, { deadline: Date.now() + LISTEN_WINDOW_MS }).finally(resolve);
-      }, POST_TTS_DELAY_MS);
+        this._beginListening(genId, { deadline: Date.now() + LISTEN_WINDOW_MS }).finally(resolve);
+      }, POST_TTS_REVERB_GUARD_MS);
     });
   }
 
-  async _beginListening(runId, opts = {}) {
-    if (runId !== this._runId) return;
+  async _beginListening(genId, opts = {}) {
+    if (genId !== this._sessionGenId) return;
 
     // Release any lingering session AudioProofRecorder so listening has exclusive mic access
     if (this.audioRecorder && this.audioRecorder.isRecording) {
@@ -531,39 +628,28 @@ export class VoiceController {
       }
     }
 
-    // Primary engine: Gemini Flash-Lite Audio via Supabase Edge Function + VAD silence detection
+    // Primary engine: Gemini Flash-Lite Audio via Supabase Edge Function + pre-warmed stream + VAD
     if (this._geminiAvailable && isMediaRecorderSupported()) {
-      const handled = await this._listenWithGeminiAudio(runId);
-      if (handled || runId !== this._runId) return;
-      // If Gemini returned unconfigured (503) or network error, fall through to Web Speech API
+      const handled = await this._listenWithGeminiAudio(genId);
+      if (handled || genId !== this._sessionGenId) return;
+      // Release pre-warmed MediaStream before falling back to Web Speech API so mic isn't contended
+      this._releaseSessionMicStream();
     }
 
-    await this._listenWithWebSpeech(runId, opts);
+    await this._listenWithWebSpeech(genId, opts);
   }
 
   /**
-   * Records a clean noise-suppressed audio clip using VAD (auto-stops 850ms after
-   * the user finishes speaking) and sends it to the Gemini Audio Edge Function.
+   * Captures a noise-suppressed audio clip using the pre-warmed session MediaStream
+   * (launching MediaRecorder in <20ms post-beep) and sends it to the Gemini Audio Edge Function.
    * Returns true if handled, false if caller should fall back to Web Speech API.
    */
-  async _listenWithGeminiAudio(runId) {
-    this._setState(VOICE_STATES.LISTENING);
-    this.onNotice({
-      type: 'info',
-      message: 'Beep! Speak your answer now…',
-    });
-
+  async _listenWithGeminiAudio(genId) {
     let stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      stream = await this._ensureSessionMicStream(genId);
     } catch (err) {
-      if (runId !== this._runId) return true;
+      if (genId !== this._sessionGenId) return true;
       const errName = err?.name || '';
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
         this.onNotice({
@@ -576,10 +662,15 @@ export class VoiceController {
       return false;
     }
 
-    if (runId !== this._runId) {
-      stream.getTracks().forEach((t) => t.stop());
+    if (!stream || genId !== this._sessionGenId) {
       return true;
     }
+
+    this._setState(VOICE_STATES.LISTENING);
+    this.onNotice({
+      type: 'info',
+      message: 'Beep! Speak your answer now…',
+    });
 
     const mimeType = detectRecorderMimeType();
     const chunks = [];
@@ -597,8 +688,8 @@ export class VoiceController {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
 
-    // Lightweight Voice Activity Detection (VAD) via Web Audio AnalyserNode
-    let audioCtx = null;
+    // Lightweight Voice Activity Detection (VAD) reusing singleton AudioContext
+    let vadSource = null;
     let analyser = null;
     let vadInterval = null;
     let speechStarted = false;
@@ -621,9 +712,13 @@ export class VoiceController {
           clearInterval(vadInterval);
           vadInterval = null;
         }
-        if (audioCtx) {
-          audioCtx.close?.().catch?.(() => {});
-          audioCtx = null;
+        if (vadSource) {
+          try {
+            vadSource.disconnect();
+          } catch {
+            // ignore
+          }
+          vadSource = null;
         }
         this._activeVadStop = null;
 
@@ -633,13 +728,11 @@ export class VoiceController {
           } catch {
             // ignore
           }
-          stream.getTracks().forEach((t) => t.stop());
           resolve(null);
           return;
         }
 
         recorder.onstop = () => {
-          stream.getTracks().forEach((t) => t.stop());
           const blob = new Blob(chunks, { type: recorder.mimeType || mimeType });
           resolve({ blob, mimeType: recorder.mimeType || mimeType, speechStarted });
         };
@@ -648,29 +741,26 @@ export class VoiceController {
           if (recorder.state !== 'inactive') {
             recorder.stop();
           } else {
-            stream.getTracks().forEach((t) => t.stop());
             resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType, speechStarted });
           }
         } catch {
-          stream.getTracks().forEach((t) => t.stop());
           resolve(null);
         }
       };
 
       this._activeVadStop = () => cleanupAndStop(true);
 
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
+      const sharedCtx = getSharedAudioContext();
+      if (sharedCtx) {
         try {
-          audioCtx = new AudioCtx();
-          const source = audioCtx.createMediaStreamSource(stream);
-          analyser = audioCtx.createAnalyser();
+          vadSource = sharedCtx.createMediaStreamSource(stream);
+          analyser = sharedCtx.createAnalyser();
           analyser.fftSize = 512;
-          source.connect(analyser);
+          vadSource.connect(analyser);
           const dataArray = new Uint8Array(analyser.fftSize);
 
           vadInterval = setInterval(() => {
-            if (stopped || runId !== this._runId) {
+            if (stopped || genId !== this._sessionGenId) {
               cleanupAndStop(true);
               return;
             }
@@ -683,8 +773,8 @@ export class VoiceController {
             const rms = Math.sqrt(sumSq / dataArray.length);
             const now = Date.now();
 
-            // Calibrate ambient noise floor over the first 250ms
-            if (now - startedAt < 250) {
+            // Calibrate ambient noise floor over the first 200ms
+            if (now - startedAt < 200) {
               noiseFloorSum += rms;
               noiseFloorSamples += 1;
               return;
@@ -717,7 +807,6 @@ export class VoiceController {
             }
           }, 60);
         } catch {
-          // If AudioContext fails, fall back to simple fixed 3.5s capture window
           setTimeout(() => cleanupAndStop(false), 3500);
         }
       } else {
@@ -728,7 +817,7 @@ export class VoiceController {
     });
 
     const recorded = await recordingPromise;
-    if (!recorded || runId !== this._runId) return true;
+    if (!recorded || genId !== this._sessionGenId) return true;
 
     if (!recorded.speechStarted && recorded.blob.size < 1500) {
       await this._handleValidatedResult(
@@ -737,7 +826,7 @@ export class VoiceController {
           clarificationPrompt: 'I did not hear anything. Please speak right after the beep.',
         },
         '',
-        runId
+        genId
       );
       return true;
     }
@@ -772,10 +861,9 @@ export class VoiceController {
       });
 
       clearTimeout(timeout);
-      if (runId !== this._runId) return true;
+      if (genId !== this._sessionGenId) return true;
 
       if (res.status === 503) {
-        // GEMINI_API_KEY not configured yet in Supabase Secrets -> gracefully fall back to browser STT
         this._geminiAvailable = false;
         this.onNotice({
           type: 'info',
@@ -789,17 +877,17 @@ export class VoiceController {
       }
 
       const data = await res.json();
-      if (runId !== this._runId) return true;
+      if (genId !== this._sessionGenId) return true;
 
       const transcript = String(data.transcript || '').trim();
       if (transcript) {
         this.onTranscript({ interim: '', final: transcript });
       }
 
-      await this._handleValidatedResult(data, transcript, runId);
+      await this._handleValidatedResult(data, transcript, genId);
       return true;
     } catch {
-      if (runId !== this._runId) return true;
+      if (genId !== this._sessionGenId) return true;
       return false;
     }
   }
@@ -847,21 +935,14 @@ export class VoiceController {
     return firstResult;
   }
 
-  async _listenWithWebSpeech(runId, { deadline = Date.now() + LISTEN_WINDOW_MS } = {}) {
-    if (runId !== this._runId) return;
+  async _listenWithWebSpeech(genId, { deadline = null } = {}) {
+    if (genId !== this._sessionGenId) return;
 
     const RecognitionCtor = getSpeechRecognitionCtor();
     if (!RecognitionCtor) {
       this._setState(VOICE_STATES.MANUAL_IDLE);
       return;
     }
-
-    this._setState(VOICE_STATES.LISTENING);
-    const secsLeft = Math.max(1, Math.round((deadline - Date.now()) / 1000));
-    this.onNotice({
-      type: 'info',
-      message: `Beep! Speak your rating (1–5) now (${secsLeft}s window)…`,
-    });
 
     const recognition = new RecognitionCtor();
     this._recognition = recognition;
@@ -875,9 +956,33 @@ export class VoiceController {
     let latestAlternatives = [];
     let soundDetected = false;
     let settled = false;
+    let audioLive = false;
+    let activeDeadline = deadline;
+
+    const activateListeningUi = () => {
+      if (audioLive || settled || genId !== this._sessionGenId) return;
+      audioLive = true;
+      if (this._audioStartFallbackTimer) {
+        clearTimeout(this._audioStartFallbackTimer);
+        this._audioStartFallbackTimer = null;
+      }
+      if (!activeDeadline) {
+        activeDeadline = Date.now() + LISTEN_WINDOW_MS;
+      }
+      this._setState(VOICE_STATES.LISTENING);
+      const secsLeft = Math.max(1, Math.round((activeDeadline - Date.now()) / 1000));
+      this.onNotice({
+        type: 'info',
+        message: `Listening — speak your answer now (${secsLeft}s window)…`,
+      });
+      const remainingTotal = Math.max(1000, activeDeadline - Date.now());
+      this._listenTimeoutTimer = setTimeout(() => {
+        stopAndProcess();
+      }, remainingTotal);
+    };
 
     const stopAndProcess = async () => {
-      if (settled || runId !== this._runId) return;
+      if (settled || genId !== this._sessionGenId) return;
       settled = true;
       this._clearTimers();
 
@@ -902,12 +1007,12 @@ export class VoiceController {
         ...latestAlternatives,
       ].filter(Boolean);
 
-      const remainingMs = deadline - Date.now();
+      const remainingMs = activeDeadline ? activeDeadline - Date.now() : 0;
       if (candidates.length === 0 && remainingMs > 1500) {
         this._delayTimer = setTimeout(() => {
           this._delayTimer = null;
-          if (runId === this._runId) {
-            this._listenWithWebSpeech(runId, { deadline });
+          if (genId === this._sessionGenId) {
+            this._listenWithWebSpeech(genId, { deadline: activeDeadline });
           }
         }, 120);
         return;
@@ -923,34 +1028,35 @@ export class VoiceController {
 
       this._setState(VOICE_STATES.VALIDATING);
       const validated = await this._validateCandidates(candidates);
-      if (runId !== this._runId) return;
-      await this._handleValidatedResult(validated.result, validated.matchedTranscript, runId);
+      if (genId !== this._sessionGenId) return;
+      await this._handleValidatedResult(validated.result, validated.matchedTranscript, genId);
     };
 
-    const remainingTotal = Math.max(1000, deadline - Date.now());
-    this._listenTimeoutTimer = setTimeout(() => {
-      stopAndProcess();
-    }, remainingTotal);
+    // Wait for onaudiostart (with 400ms fallback) before flipping UI to Vermilion "Listening…"
+    // and before starting the silence/no-speech timeout.
+    this._audioStartFallbackTimer = setTimeout(activateListeningUi, AUDIO_START_FALLBACK_MS);
 
     recognition.onaudiostart = () => {
-      if (runId !== this._runId || settled) return;
-      this.onNotice({ type: 'info', message: 'Mic listening — speak 1 to 5 now…' });
+      activateListeningUi();
     };
 
     recognition.onsoundstart = () => {
-      if (runId !== this._runId || settled) return;
+      if (genId !== this._sessionGenId || settled) return;
+      activateListeningUi();
       soundDetected = true;
       this.onNotice({ type: 'info', message: 'Hearing sound…' });
     };
 
     recognition.onspeechstart = () => {
-      if (runId !== this._runId || settled) return;
+      if (genId !== this._sessionGenId || settled) return;
+      activateListeningUi();
       soundDetected = true;
       this.onNotice({ type: 'info', message: 'Hearing speech…' });
     };
 
     recognition.onresult = (event) => {
-      if (runId !== this._runId || settled) return;
+      if (genId !== this._sessionGenId || settled) return;
+      activateListeningUi();
 
       let interim = '';
       let finalChunk = '';
@@ -988,7 +1094,7 @@ export class VoiceController {
       if (this._currentItem?.type !== 'short_text') {
         if (this._commitDebounceTimer) clearTimeout(this._commitDebounceTimer);
         this._commitDebounceTimer = setTimeout(async () => {
-          if (settled || runId !== this._runId) return;
+          if (settled || genId !== this._sessionGenId) return;
           const quickCandidates = [
             finalChunk.trim(),
             latestInterim,
@@ -996,7 +1102,7 @@ export class VoiceController {
             finalTranscript,
           ].filter(Boolean);
           const { result } = await this._validateCandidates(quickCandidates);
-          if (runId !== this._runId || settled) return;
+          if (genId !== this._sessionGenId || settled) return;
           if (result?.status === 'valid' || result?.status === 'command') {
             stopAndProcess();
           }
@@ -1010,7 +1116,7 @@ export class VoiceController {
     };
 
     recognition.onerror = (event) => {
-      if (runId !== this._runId || settled) return;
+      if (genId !== this._sessionGenId || settled) return;
       const errCode = event?.error || 'unknown';
 
       if (errCode === 'aborted') {
@@ -1046,14 +1152,14 @@ export class VoiceController {
     };
 
     recognition.onend = () => {
-      if (runId !== this._runId || settled) return;
+      if (genId !== this._sessionGenId || settled) return;
       stopAndProcess();
     };
 
     try {
       recognition.start();
     } catch {
-      if (runId === this._runId) {
+      if (genId === this._sessionGenId) {
         this._clearTimers();
         this.onNotice({
           type: 'warning',
@@ -1064,8 +1170,8 @@ export class VoiceController {
     }
   }
 
-  async _handleValidatedResult(result, matchedTranscript, runId) {
-    if (runId !== this._runId || !this._currentItem) return;
+  async _handleValidatedResult(result, matchedTranscript, genId) {
+    if (genId !== this._sessionGenId || !this._currentItem) return;
 
     if (result?.status === 'command') {
       const cmd = result.command;
@@ -1081,8 +1187,8 @@ export class VoiceController {
       }
       if (cmd === 'back') {
         this._setState(VOICE_STATES.SPEAKING_QUESTION);
-        await this._speakSequence(['Going back to the previous question.'], runId);
-        if (runId !== this._runId) return;
+        await this._speakSequence(['Going back to the previous question.'], genId);
+        if (genId !== this._sessionGenId) return;
       }
       this.onCommand(cmd);
       return;
@@ -1098,8 +1204,8 @@ export class VoiceController {
             : `Selected ${result.value}.`;
       this.onNotice({ type: 'info', message: confirmText });
       this._setState(VOICE_STATES.SPEAKING_QUESTION);
-      await this._speakSequence([confirmText], runId);
-      if (runId !== this._runId) return;
+      await this._speakSequence([confirmText], genId);
+      if (genId !== this._sessionGenId) return;
 
       this.onAnswer({
         item: this._currentItem,
@@ -1117,18 +1223,18 @@ export class VoiceController {
       this._setState(VOICE_STATES.CLARIFYING);
       const prompt =
         result?.clarificationPrompt ||
-        'I did not catch a clear rating. Please say a number from 1 to 5, or say skip.';
+        'I did not catch a clear answer. Please repeat your selection, or say skip.';
       this.onNotice({ type: 'info', message: prompt });
 
-      const spokeOk = await this._speakSequence([prompt], runId);
-      if (!spokeOk || runId !== this._runId) return;
-      await this._waitAndListen(runId);
+      const spokeOk = await this._speakSequence([prompt], genId);
+      if (!spokeOk || genId !== this._sessionGenId) return;
+      await this._waitAndListen(genId);
     } else {
       const fallbackPrompt =
         'Voice input was unclear. Tap an answer or press Resume Voice when ready.';
       this.onNotice({ type: 'warning', message: fallbackPrompt });
-      await this._speakSequence([fallbackPrompt], runId);
-      if (runId !== this._runId) return;
+      await this._speakSequence([fallbackPrompt], genId);
+      if (genId !== this._sessionGenId) return;
       this.pause();
     }
   }
