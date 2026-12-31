@@ -1,0 +1,139 @@
+/**
+ * EchoSurvey — Tactile Swiss Instrument Design Tokens
+ * Source of truth: DESIGN.md (Stitch project 10215226289865349754)
+ * Strictly daylight-only. Zero hex values outside DESIGN.md.
+ */
+
+:root {
+  /* Brand & State Accents */
+  --es-cobalt-blue: #1D4ED8;
+  --es-international-vermilion: #D9381E;
+
+  /* Light Daylight Semantic Palette */
+  --es-primary: #1D4ED8;
+  --es-on-primary: #FFFFFF;
+  --es-primary-container: #EFEFFF;
+  --es-on-primary-container: #1E3A8A;
+
+  /* Vermilion: #D9381E strictly for icons, dots, and waveform bars.
+     Always use --es-on-secondary-container (#9A200E) for Vermilion text. */
+  --es-secondary: #D9381E;
+  --es-on-secondary: #FFFFFF;
+  --es-secondary-container: #FFEDE9;
+  --es-on-secondary-container: #9A200E;
+
+  /* Surfaces & Neutrals */
+  --es-surface: #F8F7F4;
+  --es-on-surface: #111315;
+  --es-on-surface-variant: #374151;
+  --es-surface-container-lowest: #FFFFFF;
+  --es-surface-container-low: #F2F1EE;
+  --es-surface-container: #EAE8E2;
+  --es-surface-container-high: #E3E2DF;
+  --es-muted-surface: #F3F4F6;
+  --es-on-muted-surface: #374151;
+
+  /* Borders & Outlines */
+  --es-outline: #DFDDD5;
+  --es-outline-strong: #4B5058;
+
+  /* Semantic Status */
+  --es-success: #166534;
+  --es-on-success: #FFFFFF;
+  --es-success-container: #DCFCE7;
+  --es-on-success-container: #0F5132;
+  --es-error-container: #FEE2E2;
+  --es-on-error-container: #7F1D1D;
+  --es-warning-container: #FEF3C7;
+  --es-on-warning-container: #78350F;
+  --es-disabled-bg: #EAE8E2;
+  --es-on-disabled: #374151;
+
+  /* Typography */
+  --es-font-display: "Mulish", -apple-system, BlinkMacSystemFont, sans-serif;
+  --es-font-body: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --es-font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, monospace;
+
+  /* Radii */
+  --es-radius-sm: 6px;
+  --es-radius-default: 8px;
+  --es-radius-md: 12px;
+  --es-radius-lg: 16px;
+  --es-radius-full: 9999px;
+
+  /* Spacing */
+  --es-gutter-xs: 4px;
+  --es-gutter-sm: 8px;
+  --es-gutter-md: 12px;
+  --es-gutter-lg: 16px;
+  --es-gutter-xl: 24px;
+  --es-section: 32px;
+  --es-page-margin: 16px;
+  --es-desktop-margin: 24px;
+
+  /* Motion */
+  --es-duration-tap-detent: 100ms;
+  --es-duration-voice-state: 200ms;
+  --es-duration-drawer-enter: 220ms;
+  --es-ease-tap-detent: ease-out;
+  --es-ease-voice-state: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Tailwind CSS v4 theme token bindings */
+@theme {
+  --color-cobalt-blue: #1D4ED8;
+  --color-international-vermilion: #D9381E;
+  --color-light-primary: #1D4ED8;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #EFEFFF;
+  --color-light-on-primary-container: #1E3A8A;
+  --color-light-secondary: #D9381E;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #FFEDE9;
+  --color-light-on-secondary-container: #9A200E;
+  --color-light-surface: #F8F7F4;
+  --color-light-on-surface: #111315;
+  --color-light-on-surface-variant: #374151;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F2F1EE;
+  --color-light-surface-container: #EAE8E2;
+  --color-light-surface-container-high: #E3E2DF;
+  --color-light-muted-surface: #F3F4F6;
+  --color-light-on-muted-surface: #374151;
+  --color-light-outline: #DFDDD5;
+  --color-light-outline-strong: #4B5058;
+  --color-light-success: #166534;
+  --color-light-on-success: #FFFFFF;
+  --color-light-success-container: #DCFCE7;
+  --color-light-on-success-container: #0F5132;
+  --color-light-error-container: #FEE2E2;
+  --color-light-on-error-container: #7F1D1D;
+  --color-light-warning-container: #FEF3C7;
+  --color-light-on-warning-container: #78350F;
+  --color-light-disabled-bg: #EAE8E2;
+  --color-light-on-disabled: #374151;
+
+  --font-display: "Mulish", sans-serif;
+  --font-headline: "Mulish", sans-serif;
+  --font-title: "Instrument Sans", sans-serif;
+  --font-body: "Instrument Sans", sans-serif;
+  --font-label: "Instrument Sans", sans-serif;
+  --font-mono: "Source Code Pro", monospace;
+
+  --radius-swiss-sm: 6px;
+  --radius-swiss: 8px;
+  --radius-swiss-md: 12px;
+  --radius-swiss-lg: 16px;
+}
+
+/* Global accessible keyboard focus ring (Cobalt Blue, 2px solid, 2px offset) */
+:focus-visible {
+  outline: 2px solid #1D4ED8;
+  outline-offset: 2px;
+}
+
+/* Tabular numerals for telemetry counters and scales */
+.font-mono-tabular {
+  font-family: var(--es-font-mono);
+  font-variant-numeric: tabular-nums;
+}

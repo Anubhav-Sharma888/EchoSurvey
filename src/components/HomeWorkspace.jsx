@@ -2,16 +2,14 @@ import React, { useState } from 'react';
 import {
   FileUp,
   Share2,
-  Link2,
   ArrowRight,
   ShieldCheck,
-  Sparkles,
   LogOut,
-  Users,
-  Play,
+  FolderOpen,
+  ExternalLink,
   Loader2,
   AlertCircle,
-  AudioLines,
+  Paperclip,
 } from 'lucide-react';
 import { signInWithGoogle, signOut } from '../services/supabaseClient.js';
 
@@ -49,170 +47,241 @@ export default function HomeWorkspace({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Dark Forest Acoustic Hero Card (Matches Figma Screen 01) */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0B1F1B] via-[#0F2C26] to-[#081714] p-6 text-white shadow-[0_12px_32px_rgba(11,31,27,0.18)]">
+    <div className="flex flex-col gap-8">
+      {/* Editorial Hero (Matches Stitch HomeWorkspaceHub.html) */}
+      <section className="max-w-[760px] flex flex-col gap-3">
+        <span className="font-mono text-xs font-medium tracking-wide text-light-on-surface-variant">
+          TACTILE SWISS RESEARCH INSTRUMENT · HYBRID VOICE &amp; TAP
+        </span>
+        <h1 className="font-headline text-[28px] leading-[34px] lg:text-[36px] lg:leading-[44px] font-bold tracking-[-0.3px] lg:tracking-[-0.5px] text-light-on-surface text-balance">
+          Turn any PDF or Word survey into a hands-free voice interview.
+        </h1>
+        <p className="font-body text-base leading-6 text-light-on-surface-variant text-pretty">
+          Import multi-parameter Delphi questionnaires, collect Gmail-verified audio proof, and
+          export schema-checked PDF reports.
+        </p>
+      </section>
+
+      {authError && (
         <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-emerald-400/15 blur-3xl"
-        />
+          role="alert"
+          className="flex items-start gap-2.5 rounded-[8px] border border-light-on-error-container/20 bg-light-error-container p-3.5 text-sm text-light-on-error-container"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{authError}</span>
+        </div>
+      )}
 
-        <div className="relative space-y-4">
-          <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-emerald-300 ring-1 ring-emerald-400/25">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            GEMINI AUDIO · VOICE-VERIFIED
-          </div>
-
-          <h1 className="text-[24px] font-extrabold leading-[1.2] tracking-tight text-white sm:text-[26px]">
-            Turn any PDF or Word survey into a hands-free voice interview.
-          </h1>
-          <p className="text-[13px] leading-relaxed text-emerald-100/75">
-            Upload a questionnaire, share one verified link via WhatsApp or email, and collect
-            checked PDFs + audio proof privately in your workspace.
-          </p>
-
-          {authError && (
-            <div className="flex items-start gap-2 rounded-xl bg-rose-500/15 p-3 text-xs text-rose-200 ring-1 ring-rose-400/30">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
-              <span>{authError}</span>
-            </div>
-          )}
-
-          {!user ? (
-            <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={handleGoogleSignIn}
-                className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-2xl bg-emerald-400 px-5 text-sm font-bold text-[#0B1215] shadow-sm transition hover:bg-emerald-300 active:scale-[0.99] disabled:opacity-50"
-              >
-                {authBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ShieldCheck className="h-5 w-5" />
-                )}
-                Sign in with Google to Create a Survey
-              </button>
+      {/* Side-by-Side Persona Split: Creators (7 cols) vs. Invited Experts (5 cols) */}
+      <section
+        className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+        aria-label="Workspace actions by role"
+      >
+        {/* Left Card (7 cols): For Creators */}
+        <article className="lg:col-span-7 h-full rounded-[12px] border border-light-outline bg-light-surface-container-lowest p-5 sm:p-6 flex flex-col justify-between gap-6">
+          <div className="flex flex-col gap-5">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="rounded-[6px] border border-light-primary bg-light-primary-container px-2.5 py-1 font-mono text-xs font-medium text-light-on-primary-container">
+                  FOR CREATORS
+                </span>
+                <h2 className="font-headline text-xl font-bold text-light-on-surface">
+                  Build or Import a Survey
+                </h2>
+              </div>
 
               <button
                 type="button"
                 onClick={onOpenCreatorStudio}
-                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-xs font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/15"
+                className="inline-flex min-h-[48px] sm:min-h-[40px] items-center gap-1.5 rounded-[6px] border border-light-outline bg-light-surface-container-lowest px-3 font-label text-xs font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
               >
-                Sign in with Email Instead
+                <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                <span>My Surveys</span>
               </button>
-            </div>
-          ) : (
-            <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs text-emerald-50 ring-1 ring-white/10">
-                <span className="truncate">
-                  Signed in as <strong className="text-white">{user.email}</strong>
-                </span>
+            </header>
+
+            {/* Signed-in status bar OR Creator Sign-in CTA */}
+            {!user ? (
+              <div className="rounded-[8px] border border-light-outline bg-light-surface p-4 flex flex-col gap-3">
+                <p className="font-body text-sm text-light-on-surface-variant">
+                  Sign in as a survey creator to publish private shareable{' '}
+                  <span className="font-mono text-xs text-light-on-surface">/s/...</span> links and
+                  collect responses in Creator-Private Storage.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={handleGoogleSignIn}
+                    className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-[8px] border border-light-primary bg-light-primary px-4 font-label text-sm font-semibold text-light-on-primary transition-colors hover:bg-light-on-primary-container disabled:bg-light-disabled-bg disabled:border-light-outline disabled:text-light-on-disabled"
+                  >
+                    {authBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>Sign in with Google</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onOpenCreatorStudio}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-4 font-label text-sm font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
+                  >
+                    <span>Sign in with Email</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-light-primary bg-light-primary-container px-3.5 py-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck
+                    className="h-4 w-4 shrink-0 text-light-on-primary-container"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-mono text-xs font-medium text-light-on-primary-container">
+                    {user.email}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => signOut()}
-                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-emerald-200 hover:text-rose-300"
+                  className="inline-flex min-h-[48px] sm:min-h-[32px] items-center gap-1.5 rounded-[6px] border border-light-outline bg-light-surface-container-lowest px-2.5 font-label text-xs font-semibold text-light-on-surface transition-colors hover:border-light-outline-strong"
                 >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Sign out
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Sign out</span>
                 </button>
               </div>
+            )}
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={onOpenImportModal}
-                  className="flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-emerald-400 px-4 text-sm font-bold text-[#0B1215] transition hover:bg-emerald-300 active:scale-[0.99]"
-                >
-                  <FileUp className="h-4 w-4" />
-                  Upload PDF / Word
-                </button>
+            {/* Drag-and-Drop / Upload PDF or Word Questionnaire Zone */}
+            <div className="rounded-[12px] border-2 border-dashed border-light-outline-strong bg-light-surface-container-low p-5 sm:p-6 flex flex-col items-center text-center gap-3.5">
+              <span
+                className="inline-flex h-12 w-12 items-center justify-center rounded-[6px] border border-light-outline bg-light-surface-container-lowest text-light-primary"
+                aria-hidden="true"
+              >
+                <FileUp className="h-6 w-6" />
+              </span>
 
+              <div className="flex flex-col gap-1">
+                <p className="font-title text-base font-semibold text-light-on-surface">
+                  Upload PDF / Word Questionnaire
+                </p>
+                <p className="font-body text-sm text-light-on-surface-variant text-pretty">
+                  Select a <span className="font-mono text-xs">.pdf</span>,{' '}
+                  <span className="font-mono text-xs">.docx</span>,{' '}
+                  <span className="font-mono text-xs">.txt</span>, or{' '}
+                  <span className="font-mono text-xs">.json</span> file to auto-detect Likert,
+                  Yes/No, and short-text parameters.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenImportModal}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-5 font-label text-sm font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
+              >
+                <Paperclip className="h-4 w-4" aria-hidden="true" />
+                <span>Select PDF or Word File</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Built-in Sample Template Card */}
+          <div className="rounded-[12px] border border-light-outline bg-light-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex flex-col gap-1 min-w-0">
+              <span className="font-mono text-xs font-medium text-light-on-surface-variant">
+                BUILT-IN SAMPLE TEMPLATE
+              </span>
+              <p className="font-title text-base font-semibold text-light-on-surface text-pretty">
+                EV Manufacturing Environmental Sustainability (50 FDM Parameters)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onStartSampleTemplate}
+                className="inline-flex min-h-[48px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-[8px] border border-light-primary bg-light-primary px-4 font-label text-sm font-semibold text-light-on-primary transition-colors hover:bg-light-on-primary-container"
+              >
+                <span>Preview &amp; Take</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {user && (
                 <button
                   type="button"
                   onClick={onOpenCreatorStudio}
-                  className="flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-white/10 px-4 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/15"
+                  className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-3.5 font-label text-sm font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
                 >
-                  <Users className="h-4 w-4" />
-                  My Surveys
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Publish</span>
                 </button>
-              </div>
+              )}
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        </article>
 
-      {/* Have a Survey Invite Link Card */}
-      <form
-        onSubmit={handleOpenInvite}
-        className="rounded-3xl bg-white p-5 shadow-[0_2px_12px_rgba(11,18,21,0.04)] ring-1 ring-[#E6E9E4]"
-      >
-        <div className="flex items-center gap-2 text-sm font-bold text-[#0B1215]">
-          <Link2 className="h-4 w-4 text-emerald-600" />
-          Have a Survey Invite Link?
-        </div>
-        <p className="mt-1 text-xs leading-relaxed text-[#526067]">
-          Paste a link or code shared via WhatsApp or email to verify your Gmail and begin.
-        </p>
-        <div className="mt-3.5 flex items-center gap-2">
-          <input
-            type="text"
-            value={inviteInput}
-            onChange={(e) => setInviteInput(e.target.value)}
-            placeholder="Paste survey link (e.g. .../s/ev-survey-abc)"
-            className="min-h-[46px] flex-1 rounded-xl bg-[#F3F5F4] px-3.5 text-sm text-[#0B1215] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-          />
+        {/* Right Card (5 cols): For Invited Experts */}
+        <article className="lg:col-span-5 h-full rounded-[12px] border border-light-outline bg-light-surface-container-lowest p-5 sm:p-6 flex flex-col justify-between gap-6">
+          <div className="flex flex-col gap-5">
+            <header className="flex flex-col gap-2">
+              <div>
+                <span className="inline-block rounded-[6px] border border-light-outline bg-light-muted-surface px-2.5 py-1 font-mono text-xs font-medium text-light-on-muted-surface">
+                  FOR INVITED EXPERTS
+                </span>
+              </div>
+              <h2 className="font-headline text-xl font-bold text-light-on-surface">
+                Have a Survey Invite Link?
+              </h2>
+              <p className="font-body text-sm text-light-on-surface-variant text-pretty">
+                Paste your panel link or short code shared via WhatsApp or email to resume a saved
+                draft or start a voice-verified evaluation.
+              </p>
+            </header>
+
+            <form
+              id="invite-link-form"
+              onSubmit={handleOpenInvite}
+              className="flex flex-col gap-4"
+            >
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-xs font-semibold text-light-on-surface">
+                  Survey Link or Code
+                </span>
+                <input
+                  type="text"
+                  value={inviteInput}
+                  onChange={(e) => setInviteInput(e.target.value)}
+                  placeholder=".../s/ev-survey-abc"
+                  className="min-h-[48px] w-full rounded-[6px] border border-light-outline-strong bg-light-surface-container-lowest px-3 py-2 font-mono text-sm font-medium text-light-on-surface placeholder:text-light-on-surface-variant/60 focus:border-light-primary"
+                />
+              </label>
+
+              <div className="rounded-[6px] border border-light-primary bg-light-primary-container p-3 flex items-start gap-2.5">
+                <ShieldCheck
+                  className="mt-0.5 h-4 w-4 shrink-0 text-light-on-primary-container"
+                  aria-hidden="true"
+                />
+                <p className="font-body text-sm text-light-on-primary-container text-pretty">
+                  Gmail verification is required before submitting. Responses stay isolated in
+                  Creator-Private Storage.
+                </p>
+              </div>
+            </form>
+          </div>
+
           <button
             type="submit"
+            form="invite-link-form"
             disabled={!inviteInput.trim()}
-            className="flex min-h-[46px] shrink-0 items-center justify-center gap-1 rounded-xl bg-[#0B1215] px-4 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-35"
+            className="w-full inline-flex min-h-[48px] items-center justify-center gap-2 rounded-[8px] border border-light-primary bg-light-primary px-5 font-label text-sm font-semibold text-light-on-primary transition-colors hover:bg-light-on-primary-container disabled:cursor-not-allowed disabled:border-light-outline disabled:bg-light-disabled-bg disabled:text-light-on-disabled"
           >
-            Open
-            <ArrowRight className="h-3.5 w-3.5" />
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            <span>Open Survey</span>
           </button>
-        </div>
-      </form>
-
-      {/* Built-in Sample Template Card */}
-      <div className="rounded-3xl bg-emerald-50/75 p-4 ring-1 ring-emerald-200/80">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-              Built-in Sample Template
-            </div>
-            <p className="mt-0.5 text-xs font-medium text-[#0B1215]">
-              EV Manufacturing Environmental Sustainability · 50 FDM Parameters
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onStartSampleTemplate}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#0B1215] shadow-xs ring-1 ring-[#E6E9E4] transition hover:ring-emerald-400"
-            >
-              <Play className="h-3.5 w-3.5 text-emerald-600" />
-              Preview
-            </button>
-            {user && (
-              <button
-                type="button"
-                onClick={onOpenCreatorStudio}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
-              >
-                <Share2 className="h-3.5 w-3.5" />
-                Publish
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Subtle Trust Footer */}
-      <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-[#526067]">
-        <AudioLines className="h-3.5 w-3.5 text-emerald-600" />
-        <span>Zero-cost · Hybrid Voice &amp; Tap · Creator-Private Storage</span>
-      </div>
+        </article>
+      </section>
     </div>
   );
 }

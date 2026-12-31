@@ -46,6 +46,12 @@ const SCALE_PRESETS = {
   },
 };
 
+function formatTypeLabel(type) {
+  if (type === 'yes_no') return 'YES / NO';
+  if (type === 'short_text') return 'SHORT TEXT';
+  return 'LIKERT 5';
+}
+
 export default function ImportSurveyModal({
   isOpen,
   isCustomActive,
@@ -55,6 +61,7 @@ export default function ImportSurveyModal({
 }) {
   const fileInputRef = useRef(null);
   const [parsing, setParsing] = useState(false);
+  const [sourceFileName, setSourceFileName] = useState('');
   const [error, setError] = useState('');
   const [draftConfig, setDraftConfig] = useState(null);
 
@@ -64,6 +71,7 @@ export default function ImportSurveyModal({
     if (!file) return;
     setParsing(true);
     setError('');
+    setSourceFileName(file.name || '');
     try {
       const config = await parseQuestionnaireFile(file);
       setDraftConfig(config);
@@ -78,15 +86,28 @@ export default function ImportSurveyModal({
   const handleScalePresetChange = (presetKey) => {
     const preset = SCALE_PRESETS[presetKey];
     if (!preset || !draftConfig) return;
-    const scaleSummary = preset.scale.map((s) => `${s.value} is ${s.label}`).join(', ');
+    const scaleSummary = preset.scale.map((s) => s.label).join(', ');
     setDraftConfig({
       ...draftConfig,
-      scaleIntro: `Welcome to ${draftConfig.title}. For each item, please rate on a scale from 1 to ${preset.scale.length}, where ${scaleSummary}. You can also say repeat, back, skip, or pause at any time.`,
+      scaleIntro: `Welcome to ${draftConfig.title}. For each item, please answer using one of these options: ${scaleSummary}. After each question, wait for the beep and speak your answer. I will confirm what I selected. If I record the wrong answer, just say wrong or go back on the next question to change it.`,
       scales: {
         ...draftConfig.scales,
         likert_5: preset.scale,
       },
     });
+  };
+
+  const handleUpdateItemText = (secId, itemId, nextText) => {
+    if (!draftConfig) return;
+    const updatedSections = draftConfig.sections.map((sec) =>
+      sec.id === secId
+        ? {
+            ...sec,
+            items: sec.items.map((it) => (it.id === itemId ? { ...it, text: nextText } : it)),
+          }
+        : sec
+    );
+    setDraftConfig({ ...draftConfig, sections: updatedSections });
   };
 
   const handleRemoveItem = (secId, itemId) => {
@@ -113,205 +134,359 @@ export default function ImportSurveyModal({
     downloadBlobLocally(blob, `${safeName}_echosurvey.json`);
   };
 
-  const totalExtractedItems = draftConfig
-    ? draftConfig.sections
-        .flatMap((s) => s.items)
-        .filter((i) => i.id !== 'additional_comments').length
+  const extractedRows = draftConfig
+    ? draftConfig.sections.flatMap((sec) =>
+        sec.items
+          .filter((it) => it.id !== 'additional_comments')
+          .map((it) => ({ sectionId: sec.id, sectionTitle: sec.title, item: it }))
+      )
+    : [];
+
+  const totalExtractedItems = extractedRows.length;
+  const totalSections = draftConfig
+    ? draftConfig.sections.filter((s) => s.id !== 'sec_comments').length
     : 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-light-on-surface/50 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Import PDF or Word Questionnaire"
+      aria-label="PDF and Word Questionnaire Import Review"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <FileText className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-base font-bold text-slate-900">
-              Import PDF / Word Questionnaire
-            </h2>
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-[16px] sm:rounded-[12px] border border-light-outline bg-light-surface-container-lowest">
+        {/* Sticky Header */}
+        <header className="shrink-0 flex items-center justify-between gap-3 border-b border-light-outline bg-light-surface-container-lowest px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[6px] border border-light-outline bg-light-surface text-light-primary"
+              aria-hidden="true"
+            >
+              <FileText className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <span className="block font-mono text-[11px] font-medium text-light-on-surface-variant">
+                SCHEMA EXTRACTION REVIEW
+              </span>
+              <h2 className="truncate font-headline text-lg font-bold text-light-on-surface">
+                PDF / Word Import Review
+              </h2>
+            </div>
           </div>
+
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+            className="inline-flex h-12 w-12 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-[6px] border border-light-outline bg-light-surface-container-lowest text-light-on-surface transition-colors hover:border-light-outline-strong"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
-        <p className="mt-3 text-xs leading-relaxed text-slate-600">
-          Upload any <strong>.pdf</strong>, <strong>.docx</strong> (Word), <strong>.txt</strong>, or
-          exported <strong>.json</strong> questionnaire. EchoSurvey automatically extracts the
-          questions, adapts the rating scale, and generates voice prompts on the fly — 100% locally
-          in your browser.
-        </p>
+        {/* Independently Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-5">
+          <p className="font-body text-sm leading-5 text-light-on-surface-variant">
+            Upload a <span className="font-mono text-xs text-light-on-surface">.pdf</span>,{' '}
+            <span className="font-mono text-xs text-light-on-surface">.docx</span>,{' '}
+            <span className="font-mono text-xs text-light-on-surface">.txt</span>, or exported{' '}
+            <span className="font-mono text-xs text-light-on-surface">.json</span> questionnaire.
+            Parsing runs locally in your browser with zero server uploads.
+          </p>
 
-        {/* Dropzone / File Picker */}
-        <div className="mt-4">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.docx,.txt,.md,.json"
-            onChange={(e) => handleFileSelected(e.target.files?.[0])}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={parsing}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex min-h-[96px] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center transition hover:border-emerald-400 hover:bg-emerald-50/40"
-          >
-            {parsing ? (
-              <>
-                <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
-                <span className="text-xs font-semibold text-slate-700">
-                  Extracting questions &amp; scale…
-                </span>
-              </>
-            ) : (
-              <>
-                <Upload className="h-6 w-6 text-emerald-600" />
-                <span className="text-sm font-semibold text-slate-800">
-                  Choose PDF, Word (.docx), or JSON file
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  Processed locally on your device · Zero server uploads
-                </span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {error && (
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-xs text-rose-800 ring-1 ring-rose-200">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Preview & Edit Extracted Questionnaire */}
-        {draftConfig && (
-          <div className="mt-5 space-y-4 border-t border-slate-100 pt-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
-              <CheckCircle2 className="h-4 w-4" />
-              Extracted {totalExtractedItems} questions across {draftConfig.sections.length}{' '}
-              sections
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Survey Title
-              </label>
-              <input
-                type="text"
-                value={draftConfig.title}
-                onChange={(e) =>
-                  setDraftConfig({
-                    ...draftConfig,
-                    title: e.target.value,
-                    shortTitle:
-                      e.target.value.length > 34
-                        ? `${e.target.value.slice(0, 31).trim()}…`
-                        : e.target.value,
-                  })
-                }
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                5-Point Rating Scale Preset
-              </label>
-              <select
-                onChange={(e) => handleScalePresetChange(e.target.value)}
-                defaultValue=""
-                className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none"
-              >
-                <option value="" disabled>
-                  Detected: {draftConfig.scales.likert_5.map((s) => s.label).join(' → ')}
-                </option>
-                {Object.entries(SCALE_PRESETS).map(([key, preset]) => (
-                  <option key={key} value={key}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
-              {draftConfig.sections.flatMap((sec) =>
-                sec.items
-                  .filter((it) => it.id !== 'additional_comments')
-                  .map((it) => (
-                    <div
-                      key={it.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                    >
-                      <span className="truncate text-slate-800">
-                        <strong className="text-slate-500">{it.id}:</strong> {it.text}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(sec.id, it.id)}
-                        aria-label={`Remove ${it.id}`}
-                        className="shrink-0 rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))
+          {/* Dropzone / File Picker */}
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.docx,.txt,.md,.json"
+              onChange={(e) => handleFileSelected(e.target.files?.[0])}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={parsing}
+              onClick={() => fileInputRef.current?.click()}
+              className="flex min-h-[108px] w-full flex-col items-center justify-center gap-2 rounded-[12px] border-2 border-dashed border-light-outline-strong bg-light-surface-container-low p-5 text-center transition-colors hover:border-light-primary hover:bg-light-primary-container/40 disabled:opacity-60"
+            >
+              {parsing ? (
+                <>
+                  <Loader2
+                    className="h-6 w-6 animate-spin text-light-primary"
+                    aria-hidden="true"
+                  />
+                  <span className="font-label text-sm font-semibold text-light-on-surface">
+                    Extracting questions and scale…
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Upload className="h-6 w-6 text-light-primary" aria-hidden="true" />
+                  <span className="font-title text-sm font-semibold text-light-on-surface">
+                    {sourceFileName
+                      ? `Re-upload file (loaded: ${sourceFileName})`
+                      : 'Select PDF, Word (.docx), TXT, or JSON file'}
+                  </span>
+                  <span className="font-mono text-xs text-light-on-surface-variant">
+                    Client-side parser · Zero server uploads
+                  </span>
+                </>
               )}
-            </div>
+            </button>
+          </div>
 
-            <div className="flex flex-wrap gap-2">
+          {error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-[8px] border border-light-on-error-container/20 bg-light-error-container p-3.5 text-sm text-light-on-error-container"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Extracted Schema Preview & Edit (strictly real parser outputs only) */}
+          {draftConfig && (
+            <div className="space-y-5 border-t border-light-outline pt-5">
+              {/* Real Extraction Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="rounded-[8px] border border-light-outline bg-light-surface p-3">
+                  <span className="block font-mono text-[11px] font-medium text-light-on-surface-variant">
+                    EXTRACTED ITEMS
+                  </span>
+                  <span className="font-mono-tabular text-lg font-semibold text-light-on-surface">
+                    {totalExtractedItems}
+                  </span>
+                </div>
+                <div className="rounded-[8px] border border-light-outline bg-light-surface p-3">
+                  <span className="block font-mono text-[11px] font-medium text-light-on-surface-variant">
+                    SECTIONS
+                  </span>
+                  <span className="font-mono-tabular text-lg font-semibold text-light-on-surface">
+                    {totalSections}
+                  </span>
+                </div>
+                <div className="col-span-2 sm:col-span-1 rounded-[8px] border border-light-success/30 bg-light-success-container p-3 flex items-center gap-2">
+                  <CheckCircle2
+                    className="h-4 w-4 shrink-0 text-light-on-success-container"
+                    aria-hidden="true"
+                  />
+                  <span className="font-label text-xs font-semibold text-light-on-success-container">
+                    Schema ready for review
+                  </span>
+                </div>
+              </div>
+
+              {/* Metadata Controls */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-xs font-semibold text-light-on-surface">
+                    Survey Title
+                  </span>
+                  <input
+                    type="text"
+                    value={draftConfig.title}
+                    onChange={(e) =>
+                      setDraftConfig({
+                        ...draftConfig,
+                        title: e.target.value,
+                        shortTitle:
+                          e.target.value.length > 34
+                            ? `${e.target.value.slice(0, 31).trim()}…`
+                            : e.target.value,
+                      })
+                    }
+                    className="min-h-[48px] w-full rounded-[6px] border border-light-outline-strong bg-light-surface-container-lowest px-3 text-sm text-light-on-surface focus:border-light-primary"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-xs font-semibold text-light-on-surface">
+                    5-Point Rating Scale Preset
+                  </span>
+                  <select
+                    onChange={(e) => handleScalePresetChange(e.target.value)}
+                    defaultValue=""
+                    className="min-h-[48px] w-full rounded-[6px] border border-light-outline-strong bg-light-surface-container-lowest px-3 text-sm text-light-on-surface focus:border-light-primary"
+                  >
+                    <option value="" disabled>
+                      Detected: {draftConfig.scales.likert_5.map((s) => s.label).join(' → ')}
+                    </option>
+                    {Object.entries(SCALE_PRESETS).map(([key, preset]) => (
+                      <option key={key} value={key}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* Extracted Items: Responsive Cards on Mobile (<768px), Swiss Table on Desktop (>=768px) */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-mono text-xs font-medium text-light-on-surface-variant">
+                    EXTRACTED PARAMETERS ({totalExtractedItems})
+                  </span>
+                  <span className="font-body text-xs text-light-on-surface-variant">
+                    Edit text inline or remove unwanted rows
+                  </span>
+                </div>
+
+                {/* Mobile Card Stack (< 768px) — zero horizontal overflow at 390px */}
+                <div className="space-y-2.5 md:hidden">
+                  {extractedRows.map(({ sectionId, sectionTitle, item }) => (
+                    <div
+                      key={`${sectionId}-${item.id}`}
+                      className="rounded-[8px] border border-light-outline bg-light-surface p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="rounded-[6px] border border-light-outline bg-light-surface-container-lowest px-2 py-0.5 font-mono text-xs font-semibold text-light-on-surface">
+                            {item.id}
+                          </span>
+                          <span className="rounded-[6px] border border-light-primary bg-light-primary-container px-2 py-0.5 font-mono text-[11px] font-medium text-light-on-primary-container">
+                            {formatTypeLabel(item.type)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(sectionId, item.id)}
+                          aria-label={`Remove ${item.id}`}
+                          className="inline-flex h-12 w-12 items-center justify-center rounded-[6px] border border-light-outline bg-light-surface-container-lowest text-light-on-surface-variant hover:border-light-on-error-container hover:bg-light-error-container hover:text-light-on-error-container"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={item.text}
+                        aria-label={`Edit question text for ${item.id}`}
+                        onChange={(e) =>
+                          handleUpdateItemText(sectionId, item.id, e.target.value)
+                        }
+                        className="min-h-[48px] w-full rounded-[6px] border border-light-outline bg-light-surface-container-lowest px-3 text-sm text-light-on-surface focus:border-light-primary"
+                      />
+                      <span className="block font-mono text-[11px] text-light-on-surface-variant">
+                        Section: {sectionTitle}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Swiss Table (>= 768px) */}
+                <div className="hidden md:block overflow-hidden rounded-[8px] border border-light-outline">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-light-outline bg-light-surface-container-low font-mono text-xs font-semibold text-light-on-surface-variant">
+                        <th className="w-24 px-3 py-2.5">ID</th>
+                        <th className="px-3 py-2.5">PARAMETER / QUESTION</th>
+                        <th className="w-32 px-3 py-2.5">TYPE</th>
+                        <th className="w-16 px-3 py-2.5 text-right">DEL</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-light-outline bg-light-surface-container-lowest text-sm">
+                      {extractedRows.map(({ sectionId, item }) => (
+                        <tr
+                          key={`${sectionId}-${item.id}`}
+                          className="hover:bg-light-surface transition-colors"
+                        >
+                          <td className="px-3 py-2 font-mono text-xs font-semibold text-light-on-surface">
+                            {item.id}
+                          </td>
+                          <td className="px-3 py-2">
+                            <input
+                              type="text"
+                              value={item.text}
+                              aria-label={`Edit question text for ${item.id}`}
+                              onChange={(e) =>
+                                handleUpdateItemText(sectionId, item.id, e.target.value)
+                              }
+                              className="min-h-[38px] w-full rounded-[6px] border border-transparent bg-transparent px-2 text-sm text-light-on-surface hover:border-light-outline focus:border-light-primary focus:bg-light-surface-container-lowest"
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className="inline-block rounded-[6px] border border-light-primary bg-light-primary-container px-2 py-0.5 font-mono text-[11px] font-medium text-light-on-primary-container">
+                              {formatTypeLabel(item.type)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(sectionId, item.id)}
+                              aria-label={`Remove ${item.id}`}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-[6px] text-light-on-surface-variant hover:bg-light-error-container hover:text-light-on-error-container"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Footer Action Bar */}
+        <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-t border-light-outline bg-light-surface px-4 py-3.5 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            {isCustomActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  onResetDefault();
+                  setDraftConfig(null);
+                  setSourceFileName('');
+                  onClose();
+                }}
+                className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-3.5 font-label text-xs font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <span>Restore Built-in EV Survey</span>
+              </button>
+            )}
+
+            {draftConfig && (
               <button
                 type="button"
                 onClick={handleExportJson}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-3.5 font-label text-xs font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
               >
-                <Download className="h-4 w-4" />
-                Save JSON
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>Save JSON</span>
               </button>
+            )}
+          </div>
 
+          <div className="flex flex-1 sm:flex-initial items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex min-h-[48px] items-center justify-center rounded-[8px] border border-light-outline bg-light-surface-container-lowest px-4 font-label text-sm font-semibold text-light-on-surface hover:border-light-outline-strong"
+            >
+              Cancel
+            </button>
+
+            {draftConfig && (
               <button
                 type="button"
                 disabled={totalExtractedItems === 0}
                 onClick={() => {
                   onApplyConfig(draftConfig);
                   setDraftConfig(null);
+                  setSourceFileName('');
                   onClose();
                 }}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-40"
+                className="inline-flex min-h-[48px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-[8px] border border-light-primary bg-light-primary px-5 font-label text-sm font-semibold text-light-on-primary transition-colors hover:bg-light-on-primary-container disabled:cursor-not-allowed disabled:border-light-outline disabled:bg-light-disabled-bg disabled:text-light-on-disabled"
               >
-                Use This Questionnaire
+                <span>Use This Questionnaire</span>
               </button>
-            </div>
+            )}
           </div>
-        )}
-
-        {/* Reset to built-in EV questionnaire */}
-        {isCustomActive && (
-          <div className="mt-4 border-t border-slate-100 pt-3">
-            <button
-              type="button"
-              onClick={() => {
-                onResetDefault();
-                setDraftConfig(null);
-                onClose();
-              }}
-              className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Restore Built-in EV Sustainability Questionnaire
-            </button>
-          </div>
-        )}
+        </footer>
       </div>
     </div>
   );
