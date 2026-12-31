@@ -2,6 +2,12 @@ import React from 'react';
 import { Mic, Pause, RotateCcw, SkipBack } from 'lucide-react';
 import { VOICE_STATES } from '../engine/voiceController.js';
 
+/**
+ * Tactile Swiss Bottom Hardware Voice Dock
+ * - Fits cleanly within 390px with >=48px touch targets and safe-area-inset-bottom.
+ * - WCAG AAA contrast: active Pause button uses #9A200E (light-on-secondary-container)
+ *   with #FFFFFF text (never white text on #D9381E).
+ */
 export default function FloatingVoiceBar({
   voiceState,
   voiceLang = 'en-US',
@@ -23,20 +29,20 @@ export default function FloatingVoiceBar({
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3"
-      style={{ paddingBottom: 'max(0.85rem, env(safe-area-inset-bottom))' }}
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-light-outline bg-light-surface-container-lowest"
+      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
     >
-      <div className="pointer-events-auto mx-auto flex max-w-xl items-center gap-2 rounded-2xl border border-[#E6E9E4] bg-white/95 p-2 shadow-[0_10px_34px_rgba(11,18,21,0.14)] backdrop-blur-md">
+      <div className="mx-auto flex max-w-xl items-center gap-1.5 px-2.5 pt-2.5">
         {/* Back button */}
         <button
           type="button"
           disabled={!canGoBack}
           onClick={onBack}
           aria-label="Go to previous item"
-          className="flex min-h-[48px] min-w-[48px] flex-col items-center justify-center rounded-xl bg-[#F3F5F4] px-2.5 text-[#0B1215] transition hover:bg-slate-200/80 active:scale-95 disabled:opacity-35"
+          className="flex min-h-[48px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-[8px] border border-light-outline bg-light-surface px-2 text-light-on-surface transition-colors hover:border-light-outline-strong disabled:cursor-not-allowed disabled:bg-light-disabled-bg disabled:text-light-on-disabled"
         >
-          <SkipBack className="h-4 w-4" />
-          <span className="mt-0.5 text-[10px] font-semibold text-[#526067]">Back</span>
+          <SkipBack className="h-4 w-4" aria-hidden="true" />
+          <span className="mt-0.5 font-mono text-[10px] font-medium">Back</span>
         </button>
 
         {/* Repeat button */}
@@ -45,37 +51,39 @@ export default function FloatingVoiceBar({
           disabled={!speechSupported}
           onClick={onRepeat}
           aria-label="Repeat current question"
-          className="flex min-h-[48px] min-w-[48px] flex-col items-center justify-center rounded-xl bg-[#F3F5F4] px-2.5 text-[#0B1215] transition hover:bg-slate-200/80 active:scale-95 disabled:opacity-35"
+          className="flex min-h-[48px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-[8px] border border-light-outline bg-light-surface px-2 text-light-on-surface transition-colors hover:border-light-outline-strong disabled:cursor-not-allowed disabled:bg-light-disabled-bg disabled:text-light-on-disabled"
         >
-          <RotateCcw className="h-4 w-4" />
-          <span className="mt-0.5 text-[10px] font-semibold text-[#526067]">Repeat</span>
+          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+          <span className="mt-0.5 font-mono text-[10px] font-medium">Repeat</span>
         </button>
 
-        {/* Primary Start / Resume Voice OR Pause pill */}
+        {/* Center Voice Action Control */}
         {isActive ? (
           <button
             type="button"
             onClick={onPauseVoice}
-            className="relative flex min-h-[48px] flex-1 items-center justify-center gap-2.5 rounded-xl bg-amber-500 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-amber-600 active:scale-[0.99]"
+            className="relative flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-2 rounded-[8px] border border-light-on-secondary-container bg-light-on-secondary-container px-3 font-label text-sm font-semibold text-light-on-secondary transition-colors hover:opacity-95 active:scale-[0.99]"
           >
             {isListening && (
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-pulse-ring absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-white" />
+              <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                <span className="animate-pulse-ring absolute inline-flex h-full w-full rounded-full bg-light-secondary-container opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-light-secondary-container" />
               </span>
             )}
-            <Pause className="h-4 w-4" />
-            <span>Pause Voice</span>
+            <Pause className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Pause Voice</span>
           </button>
         ) : (
           <button
             type="button"
             disabled={!speechSupported}
             onClick={onResumeVoice}
-            className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+            className="flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-2 rounded-[8px] border border-light-primary bg-light-primary px-3 font-label text-sm font-semibold text-light-on-primary transition-colors hover:bg-light-on-primary-container active:scale-[0.99] disabled:cursor-not-allowed disabled:border-light-outline disabled:bg-light-disabled-bg disabled:text-light-on-disabled"
           >
-            <Mic className="h-4 w-4" />
-            <span>{voiceState === VOICE_STATES.PAUSED ? 'Resume Voice' : 'Hands-Free Voice'}</span>
+            <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {voiceState === VOICE_STATES.PAUSED ? 'Resume Voice' : 'Hands-Free'}
+            </span>
           </button>
         )}
 
@@ -86,12 +94,14 @@ export default function FloatingVoiceBar({
             onClick={onCycleLang}
             aria-label={`Switch speech recognition accent (currently ${voiceLang})`}
             title="Switch voice accent (US / IN / GB)"
-            className="flex min-h-[48px] min-w-[46px] flex-col items-center justify-center rounded-xl bg-[#F3F5F4] px-2 text-[#0B1215] transition hover:bg-slate-200/80 active:scale-95"
+            className="flex min-h-[48px] min-w-[48px] shrink-0 flex-col items-center justify-center rounded-[8px] border border-light-outline bg-light-surface px-1.5 text-light-on-surface transition-colors hover:border-light-outline-strong"
           >
-            <span className="text-[11px] font-bold uppercase tracking-tight">
+            <span className="font-mono text-[11px] font-semibold uppercase leading-none">
               {voiceLang.split('-')[1] || 'US'}
             </span>
-            <span className="mt-0.5 text-[9px] font-semibold text-[#526067]">Accent</span>
+            <span className="mt-1 font-mono text-[9px] font-medium text-light-on-surface-variant">
+              Accent
+            </span>
           </button>
         )}
       </div>

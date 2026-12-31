@@ -100,6 +100,7 @@ export default function App() {
   }, [questionsConfig]);
 
   const [savedDraft, setSavedDraft] = useState(() => loadSavedDraft());
+  const [confirmingDiscardDraft, setConfirmingDiscardDraft] = useState(false);
 
   // On / start on clean HomeWorkspace; on /s/<slug> go straight to consent (after respondent sign-in gate)
   const [screen, setScreen] = useState(() => (getSlugFromLocation() ? 'consent' : 'home')); // 'home' | 'consent' | 'profile' | 'survey' | 'review'
@@ -558,11 +559,17 @@ export default function App() {
   const stepOrder = ['consent', 'profile', 'survey', 'review'];
   const stepIdx = stepOrder.indexOf(screen);
 
+  const isHomeLayout = screen === 'home' && !remoteSurvey;
+
   return (
-    <div className="min-h-screen bg-[#F6F7F5] text-[#0B1215]">
-      {/* Top Compact Header (Calm Studio) */}
-      <header className="sticky top-0 z-20 border-b border-[#E6E9E4] bg-[#F6F7F5]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
+    <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
+      {/* Tactile Swiss Editorial Header */}
+      <header className="sticky top-0 z-20 border-b border-light-outline bg-light-surface-container-lowest">
+        <div
+          className={`mx-auto flex items-center justify-between gap-3 px-4 lg:px-6 py-3 ${
+            isHomeLayout ? 'max-w-[1280px]' : 'max-w-xl'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
@@ -571,16 +578,16 @@ export default function App() {
                 setScreen('home');
               }
             }}
-            className="flex items-center gap-2.5 text-left"
+            className="flex items-center gap-2.5 text-left min-w-0"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1F1B] text-emerald-400 shadow-xs">
-              <AudioLines className="h-4.5 w-4.5" />
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] bg-light-on-surface text-light-surface-container-lowest">
+              <AudioLines className="h-4.5 w-4.5" aria-hidden="true" />
             </div>
-            <div>
-              <p className="font-display text-sm font-bold leading-tight text-[#0B1215]">
+            <div className="min-w-0">
+              <p className="truncate font-headline text-sm font-bold leading-tight text-light-on-surface">
                 {screen === 'home' ? 'EchoSurvey' : questionsConfig.shortTitle}
               </p>
-              <p className="text-[11px] font-medium text-[#526067]">
+              <p className="truncate font-mono text-[11px] font-medium text-light-on-surface-variant">
                 {remoteSurvey && authUser?.email
                   ? `Verified: ${authUser.email}`
                   : 'Voice-Verified Studio'}
@@ -588,49 +595,60 @@ export default function App() {
             </div>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5 shrink-0">
             {!remoteSurvey && (
               <button
                 type="button"
                 onClick={() => setCreatorModalOpen(true)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[6px] border border-light-outline bg-light-surface-container-lowest px-3 font-label text-xs font-semibold text-light-on-surface transition-colors hover:border-light-primary hover:text-light-primary"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{authUser ? 'Creator Studio' : 'Share / Login'}</span>
               </button>
             )}
 
-            <div className="flex items-center gap-1" aria-label="Survey step progress">
-              {stepOrder.map((s, i) => (
-                <span
-                  key={s}
-                  className={`h-1.5 rounded-full transition-all ${
-                    i === stepIdx
-                      ? 'w-6 bg-emerald-600'
-                      : i < stepIdx
-                        ? 'w-3 bg-emerald-300'
-                        : 'w-3 bg-slate-200'
-                  }`}
-                />
-              ))}
-            </div>
+            {!isHomeLayout && (
+              <div className="flex items-center gap-1" aria-label="Survey step progress">
+                {stepOrder.map((s, i) => (
+                  <span
+                    key={s}
+                    className={`h-1.5 rounded-full transition-all ${
+                      i === stepIdx
+                        ? 'w-6 bg-light-primary'
+                        : i < stepIdx
+                          ? 'w-3 bg-light-primary/40'
+                          : 'w-3 bg-light-outline'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
-      <main className="mx-auto max-w-xl px-4 py-5">
+      <main
+        className={`mx-auto w-full flex-1 px-4 lg:px-6 py-6 sm:py-8 ${
+          isHomeLayout ? 'max-w-[1280px]' : 'max-w-xl'
+        }`}
+      >
         {loadingRemoteSurvey ? (
-          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white p-10 text-center shadow-sm ring-1 ring-slate-200">
-            <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
-            <p className="text-sm font-medium text-slate-600">Loading shared survey…</p>
+          <div className="flex flex-col items-center justify-center gap-3 rounded-[12px] border border-light-outline bg-light-surface-container-lowest p-10 text-center">
+            <Loader2 className="h-6 w-6 animate-spin text-light-primary" aria-hidden="true" />
+            <p className="font-body text-sm font-medium text-light-on-surface-variant">
+              Loading shared survey…
+            </p>
           </div>
         ) : remoteSurveyError ? (
-          <div className="rounded-2xl bg-rose-50 p-6 text-center text-sm text-rose-800 ring-1 ring-rose-200">
-            <p className="font-bold">{remoteSurveyError}</p>
+          <div
+            role="alert"
+            className="rounded-[12px] border border-light-on-error-container/25 bg-light-error-container p-6 text-center text-sm text-light-on-error-container"
+          >
+            <p className="font-title font-semibold">{remoteSurveyError}</p>
             <a
               href="/"
-              className="mt-3 inline-block rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+              className="mt-3 inline-flex min-h-[48px] items-center justify-center rounded-[8px] border border-light-primary bg-light-primary px-4 font-label text-xs font-semibold text-light-on-primary hover:bg-light-on-primary-container"
             >
               Go to EchoSurvey Home
             </a>
@@ -649,38 +667,78 @@ export default function App() {
           />
         ) : (
           <>
-        {/* Crash-recovery Resume Prompt */}
+        {/* Crash-recovery Resume Prompt (Tactile Swiss, real savedAt timestamp only + confirmed Discard) */}
         {savedDraft && screen === 'consent' && (
-          <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-sm font-bold text-emerald-950">Resume Previous Session?</p>
-                <p className="mt-1 text-xs text-emerald-800">
-                  Found an auto-saved draft ({Object.keys(savedDraft.responses || {}).length}{' '}
-                  parameters rated
-                  {savedDraft.profile?.name ? ` · ${savedDraft.profile.name}` : ''}).
-                </p>
+          <section
+            aria-label="Resume saved draft"
+            className="mb-4 rounded-[12px] border border-light-primary bg-light-primary-container p-4"
+          >
+            <div className="flex flex-col gap-1">
+              <span className="font-mono text-[11px] font-semibold text-light-on-primary-container">
+                CRASH-SAFE DRAFT FOUND
+              </span>
+              <p className="font-title text-sm font-semibold text-light-on-primary-container">
+                Resume Previous Session?
+              </p>
+              <p className="font-body text-xs text-light-on-primary-container">
+                <span className="font-mono-tabular font-semibold">
+                  {Object.keys(savedDraft.responses || {}).length}
+                </span>{' '}
+                parameters rated
+                {savedDraft.profile?.name ? ` · ${savedDraft.profile.name}` : ''}
+                {savedDraft.savedAt
+                  ? ` · Saved ${new Date(savedDraft.savedAt).toLocaleString()}`
+                  : ''}
+              </p>
+            </div>
+
+            {!confirmingDiscardDraft ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResumeDraft}
+                  className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-[8px] border border-light-primary bg-light-primary px-4 font-label text-xs font-semibold text-light-on-primary transition-colors hover:bg-light-on-primary-container"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  <span>Resume Session</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDiscardDraft(true)}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-[8px] border border-light-outline-strong bg-light-surface-container-lowest px-3.5 font-label text-xs font-semibold text-light-on-surface hover:border-light-on-error-container hover:text-light-on-error-container"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Discard Draft</span>
+                </button>
               </div>
-            </div>
-            <div className="mt-3 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={handleResumeDraft}
-                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Resume Session
-              </button>
-              <button
-                type="button"
-                onClick={handleDiscardDraft}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Start Fresh
-              </button>
-            </div>
-          </div>
+            ) : (
+              <div className="mt-3 rounded-[8px] border border-light-on-error-container/25 bg-light-error-container p-3">
+                <p className="font-body text-xs font-medium text-light-on-error-container">
+                  Permanently discard all {Object.keys(savedDraft.responses || {}).length} saved
+                  answers?
+                </p>
+                <div className="mt-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmingDiscardDraft(false);
+                      handleDiscardDraft();
+                    }}
+                    className="inline-flex min-h-[48px] sm:min-h-[40px] flex-1 items-center justify-center rounded-[6px] border border-light-on-error-container bg-light-on-error-container px-3 font-label text-xs font-semibold text-light-on-primary"
+                  >
+                    Yes, Discard Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDiscardDraft(false)}
+                    className="inline-flex min-h-[48px] sm:min-h-[40px] items-center justify-center rounded-[6px] border border-light-outline-strong bg-light-surface-container-lowest px-3 font-label text-xs font-semibold text-light-on-surface"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
         )}
 
         {screen === 'consent' && (
